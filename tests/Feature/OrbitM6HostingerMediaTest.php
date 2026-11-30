@@ -41,6 +41,29 @@ final class OrbitM6HostingerMediaTest extends TestCase
         ],$body);
     }
 
+    public function test_local_assembly_retains_chunks_until_durable_confirmation(): void
+    {
+        $store=app(MediaObjectStore::class);
+        $key='test/'.Str::uuid();
+        $provider=$store->initiate($key);
+        $bytes=random_bytes(8192);
+        try {
+            $store->writePart($key,$provider,1,$bytes,hash('sha256',$bytes));
+            $parts=$store->uploadedParts($key,$provider);
+            $store->finish($key,$provider,$parts);
+            // Simulate a process exit after rename and before DB commit.
+            $this->assertCount(1,$store->uploadedParts($key,$provider));
+            $store->finish($key,$provider,$parts);
+            $this->assertTrue($store->verify($key,strlen($bytes),hash('sha256',$bytes)));
+            $store->cleanupFinalizedParts($provider);
+            $this->assertSame([],$store->uploadedParts($key,$provider));
+            $this->assertTrue($store->verify($key,strlen($bytes),hash('sha256',$bytes)));
+        } finally {
+            $store->abort($key,$provider);
+            $store->delete($key);
+        }
+    }
+
     public function test_small_encrypted_avatar_is_hash_verified_before_complete_responds_ready(): void
     {
         $user=OrbitUser::create([

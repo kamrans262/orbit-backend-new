@@ -69,6 +69,9 @@ final class HostingerPrivateMediaStore extends MediaObjectStore
             strlen($body)<=$limit && preg_match('/^[0-9a-f]{64}$/D',$checksum)===1,422);
         abort_unless(hash_equals($checksum,hash('sha256',$body)),422,'Ciphertext checksum mismatch.');
         $dir=$this->staging($uploadId);
+        // Recover an older upload whose final rename succeeded but whose DB commit did not.
+        // The controller already verified the live owner/device reservation.
+        if(!is_dir($dir)&&is_file($this->finalPath($key))&&!is_link($this->finalPath($key)))$this->directory($dir);
         abort_unless(is_dir($dir) && !is_link($dir),410,'Upload session expired.');
         $target=$dir.'/'.sprintf('%05d',$part).'.part';
         if(is_link($target)) throw new HttpException(409,'Unsafe upload part.');
@@ -116,6 +119,7 @@ final class HostingerPrivateMediaStore extends MediaObjectStore
         $this->directory(dirname($final));
         // A deterministic final object key avoids duplicate objects on
         // retries; never expose it as a browser-accessible path.
+        abort_if(is_link($final),503,'Unsafe media object.');
         if(is_file($final))return;
         $temp=tempnam(dirname($final),'orbit-');
         if($temp===false)throw new HttpException(503,'Private storage unavailable.');
@@ -128,14 +132,26 @@ final class HostingerPrivateMediaStore extends MediaObjectStore
                 abort_unless(is_file($src) && !is_link($src),409,'Missing upload chunk.');
                 $stream=fopen($src,'rb');
                 if(!$stream)throw new HttpException(503,'Cannot read upload chunk.');
-                try { stream_copy_to_stream($stream,$out); }
+                try {
+                    $copied=stream_copy_to_stream($stream,$out);
+                    abort_unless($copied===(int)$part['bytes'],503,'Incomplete ciphertext assembly.');
+                }
                 finally { fclose($stream); }
             }
-            fflush($out);
-        } finally { fclose($out); }
-        if(!@rename($temp,$final))throw new HttpException(503,'Cannot finalize ciphertext.');
+            abort_unless(fflush($out),503,'Incomplete ciphertext assembly.');
+        } catch (\Throwable $e) {
+            fclose($out); @unlink($temp); throw $e;
+        }
+        fclose($out);
+        if(!@rename($temp,$final)){@unlink($temp);throw new HttpException(503,'Cannot finalize ciphertext.');}
         @chmod($final,0600);
-        $this->wipeParts($dir);
+        // Keep chunks until the database has durably recorded finalization.
+        // A killed PHP request or rolled-back transaction can then be replayed.
+    }
+
+    public function cleanupFinalizedParts(string $uploadId): void
+    {
+        $this->wipeParts($this->staging($uploadId));
     }
 
     private function wipeParts(string $dir): void

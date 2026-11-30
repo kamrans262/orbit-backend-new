@@ -439,6 +439,17 @@ final class MediaController extends Controller
     public function complete(Request $r,string $upload,MediaObjectStore $store): JsonResponse
     {
         $this->key($r);
+        $this->upload($r,$upload); // authorization before acquiring a lock
+        // Serialize competing finalizations for the same reservation. The local
+        // chunks survive a rolled-back transaction; ready state cannot regress.
+        return DB::transaction(function()use($r,$upload,$store):JsonResponse {
+            DB::table('media_upload_sessions')->where('id',$upload)->lockForUpdate()->first();
+            return $this->completeLocked($r,$upload,$store);
+        });
+    }
+
+    private function completeLocked(Request $r,string $upload,MediaObjectStore $store): JsonResponse
+    {
         $u=$this->upload($r,$upload);
         $d=$r->validate([
             'total_cipher_bytes'=>['required','integer','min:1'],
@@ -502,6 +513,14 @@ final class MediaController extends Controller
                 ]);
             }
         });
+        if($store instanceof \App\Modules\Media\Services\HostingerPrivateMediaStore) {
+            $provider=$this->providerId($u);
+            DB::afterCommit(function()use($store,$provider):void {
+                try{$store->cleanupFinalizedParts($provider);}catch(\Throwable $e){
+                    \Illuminate\Support\Facades\Log::warning('orbit.media.staging_cleanup_retry',['exception'=>get_class($e)]);
+                }
+            });
+        }
         // Small Hostinger-only avatars can be verified promptly for a
         // responsive Save Changes flow. Never skip the full SHA-256 proof.
         if($object->purpose==='avatar' && !$u->variant_id
@@ -513,7 +532,7 @@ final class MediaController extends Controller
         // verification for bounded local ciphertext, never a client claim.
         $momentState=app(MediaLifecycleWorker::class)->verifySmallMoment($u->id);
         if($momentState==='ready')return $this->response(['media_id'=>$u->media_id,'state'=>'ready']);
-        if($momentState==='failed')abort(422,'Encrypted media checksum mismatch.');
+        if($momentState==='failed')return response()->json(['message'=>'Encrypted media checksum mismatch.'],422)->header('Cache-Control','private, no-store');
         // Larger uploads still require the existing background worker.
         return $this->response(['media_id'=>$u->media_id,'state'=>'verifying'],202);
     }

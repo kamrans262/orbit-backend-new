@@ -100,12 +100,11 @@ final class MediaLifecycleWorker
      * The same locked path is used by cron and authenticated upload requests.
      * Null means the existing scheduled verification path must handle it.
      */
-    // 60 seconds at the approved 4 Mbps video target plus audio and
-    // encryption overhead fits a 40 MiB local streaming hash budget.
-    // Derivatives and non-video objects retain the previous 8 MiB cap.
+    // Match the existing admission limits, including encrypted derivatives.
+    // Hashing is streamed by the private local adapter; no plaintext decoding.
     private function interactiveMomentLimit(object $upload,object $media): int
     {
-        return !$upload->variant_id && $media->kind==='video' ? 41943040 : 8388608;
+        return (int)config('orbit_media.limits.'.$media->kind,0)+262144;
     }
 
     public function verifySmallMoment(string $uploadId): ?string
@@ -157,8 +156,9 @@ final class MediaLifecycleWorker
                 $this->emit($m->id,$variant?'media.variant.ready.v1':'media.upload.ready.v1');
                 return 'ready';
             },3);
-        }catch(\Throwable){
-            // A transient storage or database problem is not a ready receipt.
+        }catch(\Throwable $e){
+            // Log only operational class, never ciphertext, paths, credentials or SQL.
+            \Illuminate\Support\Facades\Log::warning('orbit.media.verification_retry',['exception'=>get_class($e)]);
             return 'verifying';
         }
     }
@@ -170,13 +170,16 @@ final class MediaLifecycleWorker
         // Worker verifies the entire ciphertext stream; HEAD ETag is not a
         // plaintext hash or trustworthy end-to-end receipt for multipart uploads.
         $verify=DB::table('media_upload_sessions')
-            ->where('state','verifying')->orderBy('completed_at')->limit($limit)->get();
+            ->where('state','verifying')->orderBy('updated_at')->orderBy('completed_at')->limit($limit)->get();
         foreach($verify as $u) {
             $interactive=$this->verifySmallMoment($u->id);
             if($interactive!==null){
                 if($interactive==='ready')$stats['verified']++;
                 elseif($interactive==='failed')$stats['rejected']++;
-                elseif($interactive==='verifying')$stats['errors']++;
+                elseif($interactive==='verifying'){
+                    $stats['errors']++;
+                    DB::table('media_upload_sessions')->where('id',$u->id)->where('state','verifying')->update(['updated_at'=>now()]);
+                }
                 continue;
             }
             $m=DB::table('media_objects')->where('id',$u->media_id)->first();
@@ -232,7 +235,9 @@ final class MediaLifecycleWorker
                     $this->emit($m->id,'media.upload.ready.v1');
                 });
                 $stats['verified']++;
-            } catch(\Throwable) {
+            } catch(\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('orbit.media.worker_retry',['exception'=>get_class($e)]);
+                DB::table('media_upload_sessions')->where('id',$u->id)->where('state','verifying')->update(['updated_at'=>now()]);
                 $stats['errors']++;
             }
         }
