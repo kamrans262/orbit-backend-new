@@ -12,6 +12,18 @@ use Tests\TestCase;
 
 final class OrbitGoogleIdentityTest extends TestCase {
     use RefreshDatabase;
+    private string $publicKey='';
+    private array $providerAccount=[];
+    protected function setUp(): void {
+        parent::setUp();
+        Http::fake(function($request){
+            if(str_starts_with($request->url(),'https://www.googleapis.com/robot/v1/metadata/x509/'))
+                return Http::response(['test-key'=>$this->publicKey],200,['Cache-Control'=>'max-age=300']);
+            if(str_starts_with($request->url(),'https://identitytoolkit.googleapis.com/v1/accounts:lookup?'))
+                return Http::response(['users'=>[$this->providerAccount]]);
+            throw new \RuntimeException('Unexpected HTTP request');
+        });
+    }
     private function proof(array $overrides=[],array $accountOverrides=[]): string {
         config(['orbit_identity.google.enabled'=>true,'orbit_identity.google.project_id'=>'orbit-app-4cb36','orbit_identity.google.api_key'=>'test-public-key']);
         Cache::forget('orbit:google:firebase-certs:v1');
@@ -25,12 +37,10 @@ final class OrbitGoogleIdentityTest extends TestCase {
         $encode=fn($v)=>rtrim(strtr(base64_encode($v),'+/','-_'),'=');
         $message=$encode(json_encode(['alg'=>'RS256','kid'=>'test-key'])).'.'.$encode(json_encode($claims));
         openssl_sign($message,$signature,$key,OPENSSL_ALGO_SHA256);
-        Http::fake([
-            'https://www.googleapis.com/robot/v1/metadata/x509/*'=>Http::response(['test-key'=>$public],200,['Cache-Control'=>'max-age=300']),
-            'https://identitytoolkit.googleapis.com/v1/accounts:lookup*'=>Http::response(['users'=>[array_replace([
-                'localId'=>'firebase-user','email'=>'test@gmail.com','emailVerified'=>true,
-                'validSince'=>(string)($now-1),'providerUserInfo'=>[['providerId'=>'google.com','rawId'=>'123456789']]],$accountOverrides)]]),
-        ]);
+        $this->publicKey=$public;
+        $this->providerAccount=array_replace([
+            'localId'=>'firebase-user','email'=>'test@gmail.com','emailVerified'=>true,
+            'validSince'=>(string)($now-1),'providerUserInfo'=>[['providerId'=>'google.com','rawId'=>'123456789']]],$accountOverrides);
         return $message.'.'.$encode($signature);
     }
     private function login(string $proof,?string $device=null) {
@@ -60,7 +70,7 @@ final class OrbitGoogleIdentityTest extends TestCase {
         $device=OrbitDevice::create(['user_id'=>$user->id,'device_public_id'=>(string)Str::uuid(),'platform'=>'android',
             'name'=>'Trusted','trust_state'=>'trusted','public_key'=>base64_encode(random_bytes(32)),'approved_at'=>now()]);
         $session=app(TokenService::class)->issue($user,$device,null);
-        $this->withToken($session['access_token'])->postJson('/api/v1/me/identities/google',['id_token'=>$this->proof()])->assertOk();
+        $this->withToken($session['access_token'])->postJson('/api/v1/me/identities/google',['id_token'=>$this->proof(),'expected_user_id'=>$user->id])->assertOk();
         $this->login($this->proof())->assertOk()->assertJsonPath('data.device_requires_approval',true)
             ->assertJsonPath('data.user.id',$user->id);
         $this->assertDatabaseCount('orbit_users',1);

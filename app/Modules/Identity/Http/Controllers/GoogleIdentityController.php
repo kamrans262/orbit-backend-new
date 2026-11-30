@@ -73,8 +73,9 @@ final class GoogleIdentityController extends Controller
 
     public function link(Request $request,FirebaseGoogleIdentity $firebase,TokenService $tokens): JsonResponse
     {
-        $data=$request->validate(['id_token'=>['required','string','max:12000']]);
+        $data=$request->validate(['id_token'=>['required','string','max:12000'],'expected_user_id'=>['required','uuid']]);
         $session=$request->attributes->get('orbit_session');
+        if ($session->user_id!==$data['expected_user_id']) throw new HttpException(409,'Your Orbit account changed. Try again.');
         if ($session->created_at->lt(now()->subMinutes(10))) throw new HttpException(403,'Sign in again before linking Google.');
         $google=$firebase->verify($data['id_token']);
         try {
