@@ -49,6 +49,7 @@ Route::prefix('v1')->group(function (): void {
     Route::post('/auth/password/otp/request', [IdentityController::class, 'requestPasswordOtp'])->middleware('throttle:8,1');
     Route::post('/auth/password/reset/request', [IdentityController::class, 'requestPasswordReset'])->middleware('throttle:8,1');
     Route::post('/auth/password/reset/confirm', [IdentityController::class, 'confirmPasswordReset'])->middleware('throttle:10,1');
+    Route::post('/auth/google', [\App\Modules\Identity\Http\Controllers\GoogleIdentityController::class,'login'])->middleware('throttle:10,1');
     Route::post('/auth/otp/verify', [IdentityController::class, 'verifyOtp'])->middleware('throttle:25,1');
     Route::post('/auth/refresh', [IdentityController::class, 'refresh'])->middleware('throttle:30,1');
     // Internal gateway: secret-authenticated, session ticket revalidation per event.
@@ -434,6 +435,7 @@ Route::prefix('v1')->group(function (): void {
         Route::patch('/me/preferences/privacy', [ProfileSettingsController::class, 'updatePrivacy']);
         Route::patch('/me/profile-basics', [IdentityController::class, 'updateProfileBasics']);
         Route::post('/me/password', [IdentityController::class, 'enrollPassword']);
+        Route::post('/me/identities/google', [\App\Modules\Identity\Http\Controllers\GoogleIdentityController::class,'link'])->middleware('throttle:6,1');
         Route::post('/me/identities/link', [IdentityController::class, 'linkIdentity']);
         Route::get('/me/devices', [IdentityController::class, 'listDevices']);
         Route::get('/me/sessions', [IdentityController::class, 'listSessions']);

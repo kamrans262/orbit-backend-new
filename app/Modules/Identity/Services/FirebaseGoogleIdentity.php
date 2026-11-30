@@ -1,0 +1,109 @@
+<?php
+
+namespace App\Modules\Identity\Services;
+
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+
+/** Firebase ID token verification, with current provider-account validation.
+ * A custom RTDB token, Apple token, or client-supplied profile cannot sign in.
+ */
+final class FirebaseGoogleIdentity
+{
+    private const CERTS='https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+
+    private function invalid(): never { throw new HttpException(401,'Google verification failed. Sign in again.'); }
+    private function unavailable(): never { throw new HttpException(503,'Google verification is temporarily unavailable.'); }
+
+    private function decode(string $value): string
+    {
+        if (!preg_match('/^[A-Za-z0-9_-]+$/D',$value)) $this->invalid();
+        $raw=base64_decode(strtr($value,'-_','+/'),true);
+        if ($raw===false) $this->invalid();
+        return $raw;
+    }
+
+    private function certificates(): array
+    {
+        try {
+            $cached=Cache::get('orbit:google:firebase-certs:v1');
+            if (is_array($cached)&&$cached!==[]) return $cached;
+            $response=Http::acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(5)->get(self::CERTS);
+            if (!$response->successful()||!is_array($response->json())) $this->unavailable();
+            $keys=$response->json();
+            preg_match('/max-age=(\d+)/i',(string)$response->header('Cache-Control'),$age);
+            $ttl=min(3600,max(0,(int)($age[1]??0)));
+            if ($ttl>0) Cache::put('orbit:google:firebase-certs:v1',$keys,$ttl);
+            return $keys;
+        } catch (\Throwable) { $this->unavailable(); }
+    }
+
+    public function verify(string $token): array
+    {
+        $project=config('orbit_identity.google.project_id');
+        $apiKey=config('orbit_identity.google.api_key');
+        if (config('orbit_identity.google.enabled')!==true||!is_string($project)||$project===''||
+            !is_string($apiKey)||$apiKey==='') $this->unavailable();
+        $parts=explode('.',$token);
+        if (count($parts)!==3||strlen($token)>12000) $this->invalid();
+        [$h,$p,$s]=$parts;
+        try {
+            $header=json_decode($this->decode($h),true,8,JSON_THROW_ON_ERROR);
+            $claims=json_decode($this->decode($p),true,16,JSON_THROW_ON_ERROR);
+            $signature=$this->decode($s);
+        } catch (\Throwable) { $this->invalid(); }
+        $now=time();
+        $firebase=$claims['firebase']??null;
+        $subjects=is_array($firebase)?($firebase['identities']['google.com']??null):null;
+        $subject=is_array($subjects)&&count($subjects)===1?($subjects[0]??null):null;
+        $email=$claims['email']??null;
+        $uid=$claims['sub']??null;
+        if (!is_array($header)||!is_array($claims)||($header['alg']??null)!=='RS256'||
+            !is_string($header['kid']??null)||!preg_match('/^[A-Za-z0-9_-]{1,128}$/D',$header['kid'])||
+            ($claims['aud']??null)!==$project||($claims['iss']??null)!=='https://securetoken.google.com/'.$project||
+            !is_string($uid)||strlen($uid)<1||strlen($uid)>128||
+            !is_int($claims['exp']??null)||$claims['exp']<=$now||
+            !is_int($claims['iat']??null)||$claims['iat']>$now+10||
+            !is_int($claims['auth_time']??null)||$claims['auth_time']>$now+10||
+            $claims['auth_time']<$now-300||$claims['iat']<$claims['auth_time']||
+            $claims['exp']<=$claims['iat']||($claims['email_verified']??null)!==true||
+            !is_string($email)||strlen($email)>190||!filter_var($email,FILTER_VALIDATE_EMAIL)||
+            !is_array($firebase)||($firebase['sign_in_provider']??null)!=='google.com'||
+            isset($firebase['tenant'])||!is_string($subject)||!preg_match('/^[0-9]{1,128}$/D',$subject))
+            $this->invalid();
+        $keys=$this->certificates();
+        // Unknown key IDs fail closed; the cache expires within Google's TTL.
+        $cert=$keys[$header['kid']]??null;
+        if (!is_string($cert)||openssl_verify($h.'.'.$p,$signature,$cert,OPENSSL_ALGO_SHA256)!==1) $this->invalid();
+
+        // Firebase's own account lookup validates the presented ID token and
+        // returns the current account record; reject disabled, revoked and
+        // unlinked identities. Never send the token to an arbitrary host.
+        try {
+            $response=Http::acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(6)
+                ->post('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key='.rawurlencode($apiKey),['idToken'=>$token]);
+        } catch (\Throwable) { $this->unavailable(); }
+        if ($response->status()===400||$response->status()===401) $this->invalid();
+        if (!$response->successful()) $this->unavailable();
+        $users=$response->json('users');
+        $user=is_array($users)&&count($users)===1?$users[0]:null;
+        if (!is_array($user)||($user['localId']??null)!==$uid||
+            ($user['disabled']??false)!==false||($user['emailVerified']??false)!==true||
+            strtolower((string)($user['email']??''))!==strtolower($email)||
+            !isset($user['validSince'])||!ctype_digit((string)$user['validSince'])||
+            (int)$user['validSince']>$claims['auth_time']) $this->invalid();
+        $linked=false;
+        foreach (($user['providerUserInfo']??[]) as $provider) {
+            if (($provider['providerId']??null)==='google.com'&&
+                (($provider['rawId']??$provider['federatedId']??null)===$subject)) $linked=true;
+        }
+        if (!$linked) $this->invalid();
+        // Shared cache store is already required for Orbit's rate limits.
+        // Consume each verified assertion once; never store raw provider tokens.
+        if (!Cache::add('orbit:google:assertion:'.hash('sha256',$token),true,max(1,$claims['exp']-$now)))
+            throw new HttpException(409,'Google verification was already used. Sign in again.');
+        $name=is_string($claims['name']??null)?mb_substr(trim($claims['name']),0,120):'';
+        return ['subject'=>$subject,'email'=>strtolower($email),'name'=>$name];
+    }
+}

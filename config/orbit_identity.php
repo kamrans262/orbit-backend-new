@@ -7,6 +7,12 @@ return [
     'otp_request_per_recipient' => 3,
     'otp_request_per_ip_hour' => 10,
     'otp_verify_per_recipient' => 5,
+    'google' => [
+        'enabled' => env('ORBIT_GOOGLE_AUTH_ENABLED', false),
+        'project_id' => env('ORBIT_GOOGLE_FIREBASE_PROJECT_ID', 'orbit-app-4cb36'),
+        // Public Firebase client API key, not a service-account private key.
+        'api_key' => env('ORBIT_GOOGLE_FIREBASE_API_KEY'),
+    ],
     'sms' => [
         'sid' => env('TWILIO_ACCOUNT_SID'),
         'token' => env('TWILIO_AUTH_TOKEN'),
