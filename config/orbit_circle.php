@@ -37,7 +37,7 @@ return [
     // approved disposable-environment verification and production release.
     'retention_autopurge_enabled' => (bool) env('ORBIT_M5_RETENTION_AUTOPURGE_ENABLED', false),
     'consumer_enabled' => [
-        'location'=>(bool) env('ORBIT_M5_LOCATION_CONSUMER_ENABLED', true),'presence'=>(bool) env('ORBIT_M5_PRESENCE_CONSUMER_ENABLED', false),'moments'=>false,
+        'location'=>(bool) env('ORBIT_M5_LOCATION_CONSUMER_ENABLED', true),'presence'=>(bool) env('ORBIT_M5_PRESENCE_CONSUMER_ENABLED', false),'moments'=>(bool) env('ORBIT_M5_MOMENTS_CONSUMER_ENABLED', false),
         'check_in'=>(bool) env('ORBIT_M5_CHECK_IN_CONSUMER_ENABLED', false),'plans'=>(bool) env('ORBIT_M5_PLANS_CONSUMER_ENABLED', true),'status'=>false,
         'ping'=>(bool) env('ORBIT_M5_PING_CONSUMER_ENABLED', true),'message'=>(bool) env('ORBIT_M5_MESSAGE_CONSUMER_ENABLED',true),
     ],

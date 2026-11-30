@@ -61,6 +61,7 @@ final class SosDeliveryWorker
             $valid=$incident && $incident->status==='active' && $recipient
                 && $recipient->state==='pending'
                 && $this->policy->recipientEligible($incident,$recipient)
+                && $this->policy->circlePushAllowed($incident,$recipient)
                 && $token && $token->user_id===$recipient->user_id
                 && DB::table('devices')->where('id',$job->device_id)
                     ->where('user_id',$recipient->user_id)->where('trust_state','trusted')
@@ -174,7 +175,7 @@ final class SosDeliveryWorker
             ->where('r.state','pending')->orderByDesc('r.created_at')
             ->limit($limit*4)->select('r.*','i.initiator_id','i.circle_id','i.status')->get();
         foreach($rows as $row){
-            if(!$this->policy->recipientEligible($row,$row))continue;
+            if(!$this->policy->recipientEligible($row,$row)||!$this->policy->circlePushAllowed($row,$row))continue;
             $devices=DB::table('notification_device_tokens as t')
                 ->join('devices as d','d.id','=','t.device_id')
                 ->where('t.user_id',$row->user_id)->whereNull('t.disabled_at')
@@ -239,7 +240,8 @@ final class SosDeliveryWorker
                 ->lockForUpdate()->first();
             $stillEligible=$incident->status==='active'
                 && $recipient && $recipient->state==='pending'
-                && $this->policy->recipientEligible($incident,$recipient);
+                && $this->policy->recipientEligible($incident,$recipient)
+                && $this->policy->circlePushAllowed($incident,$recipient);
             if(!$stillEligible){
                 $state='suppressed';$code='eligibility_changed';$retry=null;
             }

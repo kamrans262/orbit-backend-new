@@ -86,6 +86,19 @@ final class SosPolicy
             fn(string $user)=>$this->circleEligible($circle,$owner,$user)));
     }
 
+    /** An explicit per-Circle push opt-out never removes in-app emergency access,
+     * trusted-contact delivery, incident eligibility or escalation.
+     * Existing members without a preference retain the established behavior.
+     */
+    public function circlePushAllowed(object $incident, object $recipient): bool
+    {
+        if ($recipient->source!=='circle'||$incident->circle_id===null) return true;
+        $value=DB::table('circle_permissions')->where('circle_id',$incident->circle_id)
+            ->where('scope_key','user:'.$recipient->user_id)
+            ->where('subject_user_id',$recipient->user_id)->where('permission_key','sos_push')->value('enabled');
+        return $value===null||(bool)$value;
+    }
+
     public function recipientEligible(object $incident, object $recipient): bool
     {
         if ($recipient->state === 'suppressed' || !$this->active((string)$incident->initiator_id))return false;

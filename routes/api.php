@@ -342,6 +342,8 @@ Route::prefix('v1')->group(function (): void {
         Route::get('/circles/{circle}/invites', [CircleController::class, 'outgoing'])->whereUuid('circle');
         Route::post('/circles/{circle}/invites', [CircleController::class, 'invite'])->whereUuid('circle')->middleware('throttle:orbit-route-10');
         Route::delete('/circles/{circle}/invites/{invite}', [CircleController::class, 'revoke'])->whereUuid('circle')->whereUuid('invite')->middleware('throttle:orbit-route-20');
+        Route::get('/circles/{circle}/onboarding-permissions', [\App\Modules\Circle\Http\Controllers\CircleOnboardingPermissionController::class,'show'])->whereUuid('circle')->middleware('throttle:orbit-route-40');
+        Route::put('/circles/{circle}/onboarding-permissions', [\App\Modules\Circle\Http\Controllers\CircleOnboardingPermissionController::class,'update'])->whereUuid('circle')->middleware('throttle:orbit-route-20');
         Route::get('/circles/{circle}/permissions', [CircleController::class, 'permissions'])->whereUuid('circle');
         Route::patch('/circles/{circle}/permissions', [CircleController::class, 'revokePermission'])->whereUuid('circle')->middleware('throttle:orbit-route-20');
         }); // M5 feature gate
