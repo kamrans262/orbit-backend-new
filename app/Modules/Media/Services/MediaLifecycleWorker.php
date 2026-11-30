@@ -244,21 +244,29 @@ final class MediaLifecycleWorker
         $expired=DB::table('media_upload_sessions')
             ->whereIn('state',['initiated','uploading'])
             ->where('expires_at','<=',now())->limit($limit)->get();
-        foreach($expired as $u) {
+        foreach($expired as $candidate) {
             try {
-                $m=DB::table('media_objects')->where('id',$u->media_id)->first();
-                $variant=$u->variant_id
-                    ? DB::table('media_variants')->where('id',$u->variant_id)->first() : null;
-                if($m && $u->provider_upload_id_encrypted) {
-                    $this->store->abort($variant?->object_key??$m->object_key,
-                        Crypt::decryptString($u->provider_upload_id_encrypted));
-                }
-                DB::table('media_upload_sessions')->where('id',$u->id)->update(['state'=>'expired','updated_at'=>now()]);
-                if($variant) DB::table('media_variants')->where('id',$variant->id)
-                    ->update(['state'=>'aborted','updated_at'=>now()]);
-                elseif($m) $this->stageDelete($m->id,'orphan_upload');
-                $stats['expired_uploads']++;
-            }catch(\Throwable) {$stats['errors']++;}
+                $didExpire=DB::transaction(function()use($candidate):bool{
+                    $u=DB::table('media_upload_sessions')->where('id',$candidate->id)->lockForUpdate()->first();
+                    if(!$u||!in_array($u->state,['initiated','uploading'],true)||now()->lt($u->expires_at))return false;
+                    $m=DB::table('media_objects')->where('id',$u->media_id)->first();
+                    $variant=$u->variant_id
+                        ? DB::table('media_variants')->where('id',$u->variant_id)->first() : null;
+                    if($m && $u->provider_upload_id_encrypted) {
+                        $this->store->abort($variant?->object_key??$m->object_key,
+                            Crypt::decryptString($u->provider_upload_id_encrypted));
+                    }
+                    DB::table('media_upload_sessions')->where('id',$u->id)->update(['state'=>'expired','updated_at'=>now()]);
+                    if($variant) DB::table('media_variants')->where('id',$variant->id)
+                        ->update(['state'=>'aborted','updated_at'=>now()]);
+                    elseif($m) $this->stageDelete($m->id,'orphan_upload');
+                    return true;
+                });
+                if($didExpire)$stats['expired_uploads']++;
+            }catch(\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('orbit.media.expiry_retry',['exception'=>get_class($e)]);
+                $stats['errors']++;
+            }
         }
         $due=DB::table('media_objects')->where('state','ready')
             ->whereNotNull('retention_deadline')->where('retention_deadline','<=',now())

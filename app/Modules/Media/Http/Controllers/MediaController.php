@@ -415,6 +415,15 @@ final class MediaController extends Controller
     public function localChunk(Request $r,string $upload,int $part,MediaObjectStore $store): JsonResponse
     {
         abort_unless($store->mode()==='local_chunked',404);
+        $this->upload($r,$upload);
+        return DB::transaction(function()use($r,$upload,$part,$store):JsonResponse{
+            DB::table('media_upload_sessions')->where('id',$upload)->lockForUpdate()->first();
+            return $this->localChunkLocked($r,$upload,$part,$store);
+        });
+    }
+
+    private function localChunkLocked(Request $r,string $upload,int $part,MediaObjectStore $store): JsonResponse
+    {
         $u=$this->upload($r,$upload);
         $this->activeUpload($u);
         $chunkMax=$store->partBytes();
