@@ -62,17 +62,30 @@ final class OrbitGoogleIdentityTest extends TestCase {
         $this->login($this->proof([],['disabled'=>true]))->assertUnauthorized();
         $this->assertDatabaseCount('orbit_sessions',0);
     }
-    public function test_existing_email_requires_explicit_trusted_link_and_second_device_approval(): void {
+    public function test_verified_gmail_auto_links_without_bypassing_device_approval(): void {
         $user=OrbitUser::create(['status'=>'active','display_name'=>'Test','username'=>'test_user']);
         UserIdentity::create(['user_id'=>$user->id,'provider'=>'email','provider_subject'=>'test@gmail.com',
             'email_norm'=>'test@gmail.com','verified_at'=>now()]);
-        $this->login($this->proof())->assertConflict();
-        $device=OrbitDevice::create(['user_id'=>$user->id,'device_public_id'=>(string)Str::uuid(),'platform'=>'android',
+        OrbitDevice::create(['user_id'=>$user->id,'device_public_id'=>(string)Str::uuid(),'platform'=>'android',
             'name'=>'Trusted','trust_state'=>'trusted','public_key'=>base64_encode(random_bytes(32)),'approved_at'=>now()]);
-        $session=app(TokenService::class)->issue($user,$device,null);
-        $this->withToken($session['access_token'])->postJson('/api/v1/me/identities/google',['id_token'=>$this->proof(),'expected_user_id'=>$user->id])->assertOk();
         $this->login($this->proof())->assertOk()->assertJsonPath('data.device_requires_approval',true)
             ->assertJsonPath('data.user.id',$user->id);
         $this->assertDatabaseCount('orbit_users',1);
+        $this->assertDatabaseHas('user_identities',['user_id'=>$user->id,'provider'=>'google','provider_subject'=>'123456789']);
+    }
+    public function test_external_email_needs_explicit_trusted_link(): void {
+        $user=OrbitUser::create(['status'=>'active','display_name'=>'Test','username'=>'test_user']);
+        UserIdentity::create(['user_id'=>$user->id,'provider'=>'email','provider_subject'=>'test@example.com',
+            'email_norm'=>'test@example.com','verified_at'=>now()]);
+        $this->login($this->proof(['email'=>'test@example.com'],['email'=>'test@example.com']))->assertConflict();
+        $this->assertDatabaseCount('orbit_users',1);
+        $this->assertDatabaseCount('orbit_sessions',0);
+    }
+    public function test_existing_different_google_identity_is_not_replaced(): void {
+        $user=OrbitUser::create(['status'=>'active']);
+        UserIdentity::create(['user_id'=>$user->id,'provider'=>'email','provider_subject'=>'test@gmail.com','email_norm'=>'test@gmail.com','verified_at'=>now()]);
+        UserIdentity::create(['user_id'=>$user->id,'provider'=>'google','provider_subject'=>'987654321','email_norm'=>'test@gmail.com','verified_at'=>now()]);
+        $this->login($this->proof())->assertConflict();
+        $this->assertDatabaseCount('orbit_sessions',0);
     }
 }

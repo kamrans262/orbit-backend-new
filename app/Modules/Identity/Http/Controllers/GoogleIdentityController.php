@@ -32,19 +32,35 @@ final class GoogleIdentityController extends Controller
                 if ($identity) {
                     $user=OrbitUser::whereKey($identity->user_id)->lockForUpdate()->firstOrFail();
                 } else {
-                    // Email equality alone never authorizes an existing account.
-                    if (UserIdentity::where('email_norm',$google['email'])->orWhere(function($q) use($google){
-                        $q->where('provider','email')->where('provider_subject',$google['email']);
-                    })->exists()) throw new HttpException(409,'Log in with your existing Orbit account, then link Google in Verified contacts.');
-                    $user=OrbitUser::create(['status'=>'active']);
-                    UserIdentity::create(['user_id'=>$user->id,'provider'=>'google',
-                        'provider_subject'=>$google['subject'],'email_norm'=>$google['email'],'verified_at'=>now()]);
-                    // Google is authoritative for Gmail addresses. Other email
-                    // addresses must be independently verified using Orbit OTP
-                    // before they can be used for recovery/password enrollment.
-                    if (str_ends_with($google['email'],'@gmail.com')) {
-                        UserIdentity::create(['user_id'=>$user->id,'provider'=>'email',
-                            'provider_subject'=>$google['email'],'email_norm'=>$google['email'],'verified_at'=>now()]);
+                    // Only Google-authoritative Gmail addresses with an
+                    // independently verified Orbit email identity can auto-link.
+                    // External email addresses still require a trusted session.
+                    $emailIdentity=UserIdentity::where('provider','email')
+                        ->where('provider_subject',$google['email'])->whereNotNull('verified_at')->first();
+                    if ($emailIdentity && str_ends_with($google['email'],'@gmail.com')) {
+                        $user=OrbitUser::whereKey($emailIdentity->user_id)->lockForUpdate()->firstOrFail();
+                        if ($user->status!=='active') throw new HttpException(403,'This Orbit account is unavailable.');
+                        $existing=UserIdentity::where('provider','google')->where('user_id',$user->id)->lockForUpdate()->first();
+                        if ($existing && $existing->provider_subject!==$google['subject'])
+                            throw new HttpException(409,'A different Google account is already linked.');
+                        if (UserIdentity::where('email_norm',$google['email'])->where('user_id','!=',$user->id)->exists())
+                            throw new HttpException(409,'Log in with your existing Orbit account, then link Google in Verified contacts.');
+                        if (!$existing) {
+                            UserIdentity::create(['user_id'=>$user->id,'provider'=>'google',
+                                'provider_subject'=>$google['subject'],'email_norm'=>$google['email'],'verified_at'=>now()]);
+                            $tokens->event($user->id,null,'identity.linked','google_authoritative_email');
+                        }
+                    } else {
+                        if (UserIdentity::where('email_norm',$google['email'])->orWhere(function($q) use($google){
+                            $q->where('provider','email')->where('provider_subject',$google['email']);
+                        })->exists()) throw new HttpException(409,'Log in with your existing Orbit account, then link Google in Verified contacts.');
+                        $user=OrbitUser::create(['status'=>'active']);
+                        UserIdentity::create(['user_id'=>$user->id,'provider'=>'google',
+                            'provider_subject'=>$google['subject'],'email_norm'=>$google['email'],'verified_at'=>now()]);
+                        if (str_ends_with($google['email'],'@gmail.com')) {
+                            UserIdentity::create(['user_id'=>$user->id,'provider'=>'email',
+                                'provider_subject'=>$google['email'],'email_norm'=>$google['email'],'verified_at'=>now()]);
+                        }
                     }
                 }
                 if ($user->status!=='active') throw new HttpException(403,'This Orbit account is unavailable.');
