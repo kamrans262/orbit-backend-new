@@ -60,6 +60,35 @@ final class OrbitM9PresenceTest extends TestCase
         return $id;
     }
 
+    public function test_direct_presence_everyone_friends_ghost_and_block(): void
+    {
+        [$owner,$ownerToken]=$this->person('publicpresence');
+        [$viewer,$viewerToken]=$this->person('presenceviewer');
+        DB::table('orbit_user_preferences')->insert(['user_id'=>$owner->id,
+            'privacy'=>json_encode(['ghost_mode_enabled'=>false,'presence_visibility'=>'Everyone']),
+            'created_at'=>now(),'updated_at'=>now()]);
+        $this->withToken($ownerToken)->postJson('/api/v1/presence/heartbeat',['state'=>'active'])->assertOk();
+        $url='/api/v1/people/'.$owner->id.'/preview';
+        $this->withToken($viewerToken)->getJson($url)->assertOk()
+            ->assertJsonPath('data.presence.state','active_now')
+            ->assertJsonMissingPath('data.presence.observed_at')
+            ->assertJsonMissingPath('data.location');
+        DB::table('orbit_user_preferences')->where('user_id',$owner->id)
+            ->update(['privacy'=>json_encode(['ghost_mode_enabled'=>false,'presence_visibility'=>'Friends'])]);
+        $this->withToken($viewerToken)->getJson($url)->assertOk()->assertJsonPath('data.presence',null);
+        $pair=[$owner->id,$viewer->id];sort($pair,SORT_STRING);
+        DB::table('friendships')->insert(['user_low_id'=>$pair[0],'user_high_id'=>$pair[1],'created_at'=>now()]);
+        $this->withToken($viewerToken)->getJson('/api/v1/friends')->assertOk()
+            ->assertJsonPath('data.items.0.presence.state','active_now');
+        DB::table('orbit_user_preferences')->where('user_id',$owner->id)
+            ->update(['privacy'=>json_encode(['ghost_mode_enabled'=>true,'presence_visibility'=>'Everyone'])]);
+        $this->withToken($viewerToken)->getJson($url)->assertOk()->assertJsonPath('data.presence',null);
+        DB::table('orbit_user_preferences')->where('user_id',$owner->id)
+            ->update(['privacy'=>json_encode(['ghost_mode_enabled'=>false,'presence_visibility'=>'Everyone'])]);
+        DB::table('blocks')->insert(['blocker_id'=>$owner->id,'blocked_id'=>$viewer->id,'created_at'=>now()]);
+        $this->withToken($viewerToken)->getJson($url)->assertNotFound();
+    }
+
     public function test_default_disabled_and_untrusted_requests_fail_closed(): void
     {
         [$user,$token,$device]=$this->person('alpha');

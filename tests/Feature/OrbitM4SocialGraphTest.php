@@ -75,7 +75,7 @@ final class OrbitM4SocialGraphTest extends TestCase
             ->update(['privacy'=>json_encode([...$privacy,'ghost_mode_enabled'=>true])]);
         $this->assertFalse($policy->canInteract($viewer->id,$owner->id,'presence'));
         DB::table('blocks')->insert(['blocker_id'=>$owner->id,'blocked_id'=>$viewer->id,
-            'created_at'=>now(),'updated_at'=>now()]);
+            'created_at'=>now()]);
         foreach (['ping','message','presence','location','activity'] as $capability)
             $this->assertFalse($policy->canInteract($viewer->id,$owner->id,$capability));
     }
