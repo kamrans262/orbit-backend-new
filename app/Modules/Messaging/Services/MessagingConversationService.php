@@ -194,13 +194,17 @@ final class MessagingConversationService
     {
         $member=DB::table('circle_members')->where('circle_id',$circle)
             ->where('user_id',$subject)->whereNull('removed_at')->first();
-        abort_unless($member,404,'Circle unavailable.');
+        abort_unless($member && app(\App\Modules\Circle\Services\CircleAccessPolicy::class)->isMember($circle,$subject),404,'Circle unavailable.');
+        $privacy=DB::table('orbit_user_preferences')->where('user_id',$subject)->value('privacy');
+        $privacy=is_string($privacy)?json_decode($privacy,true):[];
+        $global=$privacy['message_eligibility']??'Nobody';
         $row=DB::table('circle_permissions')->where('circle_id',$circle)
             ->where('scope_key','user:'.$subject)->where('permission_key','message')->first();
         return [
             'circle_id'=>$circle,
-            'enabled'=>$row!==null && app(CircleConsentPolicy::class)
-                ->consentCurrentlyValid($row,'message'),
+            'enabled'=>$this->access->circleSenderAllowed($circle,$subject),
+            'global_eligibility'=>$global,
+            'consent_available'=>config('orbit_circle.consumer_enabled.message')===true && $member->role!=='restricted',
             'requested'=>$row!==null && (bool)$row->enabled,
         ];
     }
@@ -208,7 +212,9 @@ final class MessagingConversationService
     public function updateConsent(string $circle,string $subject,bool $enabled): array
     {
         return DB::transaction(function()use($circle,$subject,$enabled){
+        DB::table('orbit_users')->where('id',$subject)->lockForUpdate()->first();
         if($enabled){
+            abort_unless(config('orbit_circle.consumer_enabled.message')===true,503,'Circle messaging is disabled.');
             abort_unless($this->access->circleSenderAllowed($circle,$subject)
                 || $this->canStartConsent($circle,$subject),403,'Circle privacy does not allow messaging.');
         }else{

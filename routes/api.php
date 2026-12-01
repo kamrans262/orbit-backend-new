@@ -412,6 +412,8 @@ Route::prefix('v1')->group(function (): void {
         Route::post('/friends/invites/redeem', [SocialInviteController::class, 'redeem'])->middleware('throttle:orbit-route-10');
         Route::delete('/friends/invites/{id}', [SocialInviteController::class, 'revoke'])->whereUuid('id')->middleware('throttle:orbit-route-20');
         Route::get('/people/{user}/preview', [SocialGraphController::class, 'preview'])->whereUuid('user')->middleware('throttle:orbit-route-60');
+        Route::get('/me/favorites',[\App\Modules\Social\Http\Controllers\SocialFavoritesController::class,'index'])->middleware('throttle:orbit-route-30');
+        Route::put('/me/favorites/{kind}/{target}',[\App\Modules\Social\Http\Controllers\SocialFavoritesController::class,'update'])->whereUuid('target')->middleware('throttle:orbit-route-30');
         Route::get('/friends', [SocialGraphController::class, 'friends']);
         Route::get('/friends/requests', [SocialGraphController::class, 'requests']);
         Route::post('/friends/requests', [SocialGraphController::class, 'sendRequest'])->middleware('throttle:orbit-route-20');
