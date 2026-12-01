@@ -344,6 +344,73 @@ final class LocationService
         return round((floor($coordinate / $grid)+0.5)*$grid,5);
     }
 
+    /**
+     * Nearby discovery uses only an explicitly reviewed Everyone share.
+     * Search coordinates are transient, coarse and never persisted. The
+     * response contains neither coordinates nor exact distances.
+     */
+    public function nearby(string $viewer, float $latitude, float $longitude): array
+    {
+        $this->ready($viewer);
+        $social=app(\App\Modules\Social\Services\SocialGraphService::class);
+        $discovery=app(\App\Modules\Social\Services\SocialDiscoveryService::class);
+        $lat=$this->coarse($latitude);
+        $lng=$this->coarse($longitude);
+        $limit=400;
+        $rows=DB::table('location_shares as s')
+            ->join('location_latest as l','l.owner_id','=','s.owner_id')
+            ->join('orbit_users as u','u.id','=','s.owner_id')
+            ->join('devices as d','d.id','=','l.device_id')
+            ->leftJoin('social_discovery_settings as ds','ds.user_id','=','s.owner_id')
+            ->where('s.audience_type','everyone')
+            ->where('s.audience_id',LocationPolicy::EVERYONE_ID)
+            ->where('s.owner_id','!=',$viewer)
+            ->where('s.status','active')->whereNull('s.revoked_at')
+            ->where('s.expires_at','>',now())->where('l.expires_at','>',now())
+            ->where('l.observed_at','>=',now()->subSeconds((int)config('orbit_location.latest_ttl_seconds',120)))
+            ->where('u.status','active')->whereNull('u.deletion_requested_at')
+            ->where(fn($q)=>$q->whereNull('ds.discoverable')->orWhere('ds.discoverable',true))
+            ->where(fn($q)=>$q->whereNull('ds.allow_friend_requests')->orWhere('ds.allow_friend_requests',true))
+            ->whereColumn('d.user_id','s.owner_id')->where('d.trust_state','trusted')->whereNull('d.revoked_at')
+            ->whereExists(fn($q)=>$q->selectRaw('1')->from('orbit_sessions as os')
+                ->whereColumn('os.device_id','l.device_id')->whereColumn('os.user_id','s.owner_id')
+                ->whereNull('os.revoked_at')->where('os.expires_at','>',now()))
+            ->whereNotExists(function($q)use($viewer){
+                $q->selectRaw('1')->from('blocks as b')->where(function($d)use($viewer){
+                    $d->where(fn($x)=>$x->where('b.blocker_id',$viewer)->whereColumn('b.blocked_id','s.owner_id'))
+                      ->orWhere(fn($x)=>$x->where('b.blocked_id',$viewer)->whereColumn('b.blocker_id','s.owner_id'));
+                });
+            })
+            ->orderByDesc('l.received_at')->orderBy('s.owner_id')
+            ->limit($limit+1)->get(['s.*','l.encrypted_payload','u.display_name','u.username']);
+        $found=[];
+        foreach($rows->take($limit) as $share){
+            $id=(string)$share->owner_id;
+            if(isset($found[$id]) || !$this->policy->visibleTo($share,$viewer)
+                || !$discovery->visibleForSearch($viewer,$id) || !$discovery->canRequest($id)
+                || $social->relationship($viewer,$id)!=='none')continue;
+            try{
+                $point=json_decode(Crypt::decryptString($share->encrypted_payload),true,512,JSON_THROW_ON_ERROR);
+                if(!is_array($point)||!is_numeric($point['latitude']??null)||!is_numeric($point['longitude']??null))continue;
+                $pLat=$this->coarse((float)$point['latitude']);
+                $pLng=$this->coarse((float)$point['longitude']);
+                $a=sin(deg2rad($pLat-$lat)/2)**2
+                    +cos(deg2rad($lat))*cos(deg2rad($pLat))*sin(deg2rad($pLng-$lng)/2)**2;
+                $km=6371*2*asin(sqrt(max(0,min(1,$a))));
+                if($km>10)continue;
+                // Sort by coarse distance band, never expose exact ranking.
+                $band=$km<=5?5:10;
+                $found[$id]=['id'=>$id,'display_name'=>(string)$share->display_name,
+                    'username'=>(string)$share->username,'relationship'=>'none',
+                    'distance_band_km'=>$band];
+            }catch(\Throwable){continue;}
+        }
+        $items=array_values($found);
+        usort($items,fn($a,$b)=>($a['distance_band_km']<=>$b['distance_band_km'])?:strcmp($a['id'],$b['id']));
+        return ['items'=>array_slice($items,0,20),'radius_km'=>10,
+            'limited'=>$rows->count()>$limit||count($items)>20];
+    }
+
     /** Viewer-scoped bounded projection. Never return owner history or false LIVE labels. */
     public function map(string $viewer,?string $circleId=null,?string $viewerDevice=null): array
     {

@@ -116,6 +116,16 @@ final class LocationController extends Controller
         return $this->result($value,202);
     }
 
+    public function nearby(Request $r,LocationService $location): JsonResponse
+    {
+        [$viewer]=$this->who($r);
+        $data=$r->validate([
+            'latitude'=>['required','numeric','between:-90,90'],
+            'longitude'=>['required','numeric','between:-180,180'],
+        ]);
+        return $this->result($location->nearby($viewer,(float)$data['latitude'],(float)$data['longitude']));
+    }
+
     public function map(Request $r,LocationService $location): JsonResponse
     {
         [$user,$device]=$this->who($r);

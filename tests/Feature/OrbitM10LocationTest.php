@@ -101,6 +101,49 @@ final class OrbitM10LocationTest extends TestCase
         $this->assertDatabaseHas('location_shares',['id'=>$id,'status'=>'revoked']);
     }
 
+    public function test_nearby_only_returns_current_discoverable_everyone_shares_without_coordinates(): void
+    {
+        [$owner,$ownerToken]=$this->person('nearbyowner');
+        [$viewer,$viewerToken,$viewerDevice]=$this->person('nearbyviewer');
+        [$private,$privateToken]=$this->person('nearbyprivate');
+        [$far,$farToken]=$this->person('nearbyfar');
+        $target=\App\Modules\Location\Services\LocationPolicy::EVERYONE_ID;
+        $query=['latitude'=>31.59,'longitude'=>74.33];
+        $this->postJson('/api/v1/people/nearby',$query)->assertUnauthorized();
+        $this->privacy($owner->id,'Everyone');
+        $id=$this->share($ownerToken,'everyone',$target);
+        $this->sample($ownerToken);
+        $this->privacy($far->id,'Everyone');
+        $this->share($farToken,'everyone',$target);
+        $this->sample($farToken,24.86,67.01);
+        $this->friend($private->id,$viewer->id);
+        $this->privacy($private->id);
+        $this->share($privateToken,'person',$viewer->id);
+        $this->sample($privateToken);
+        $nearby=app(\App\Modules\Location\Services\LocationService::class);
+        $this->withToken($viewerToken)->postJson('/api/v1/people/nearby',$query)
+            ->assertOk()->assertJsonCount(1,'data.items')->assertJsonPath('data.items.0.id',$owner->id)
+            ->assertJsonPath('data.items.0.distance_band_km',5)
+            ->assertJsonMissingPath('data.items.0.latitude')->assertJsonMissingPath('data.items.0.longitude');
+        $this->assertDatabaseMissing('location_latest',['owner_id'=>$viewer->id]);
+        $settings=app(\App\Modules\Social\Services\SocialDiscoveryService::class);
+        $settings->update($owner->id,['discoverable'=>false]);
+        $this->assertSame([],$nearby->nearby($viewer->id,31.59,74.33)['items']);
+        $settings->update($owner->id,['discoverable'=>true,'allow_friend_requests'=>false]);
+        $this->assertSame([],$nearby->nearby($viewer->id,31.59,74.33)['items']);
+        $settings->update($owner->id,['allow_friend_requests'=>true]);
+        DB::table('blocks')->insert(['blocker_id'=>$owner->id,'blocked_id'=>$viewer->id,'created_at'=>now()]);
+        $this->assertSame([],$nearby->nearby($viewer->id,31.59,74.33)['items']);
+        DB::table('blocks')->delete();
+        $this->privacy($owner->id,'Everyone',true);
+        $this->assertSame([],$nearby->nearby($viewer->id,31.59,74.33)['items']);
+        $this->privacy($owner->id,'Everyone',false);
+        DB::table('location_shares')->where('id',$id)->update(['expires_at'=>now()->subSecond()]);
+        $this->assertSame([],$nearby->nearby($viewer->id,31.59,74.33)['items']);
+        $viewerDevice->update(['trust_state'=>'pending']);
+        $this->withToken($viewerToken)->postJson('/api/v1/people/nearby',$query)->assertForbidden();
+    }
+
     public function test_disabled_unauthenticated_and_untrusted_fail_closed(): void
     {
         [$alice,$token,$device]=$this->person('alice');
