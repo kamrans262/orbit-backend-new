@@ -13,6 +13,7 @@ final class SocialFavoritesController extends Controller
     private function owner(Request $r): string {
         $s=$r->attributes->get('orbit_session');
         abort_unless($s,401);
+        app(\App\Modules\Messaging\Services\MessagingAccessPolicy::class)->assertSession((string)$s->user_id,(string)$s->device_id);
         return (string)$s->user_id;
     }
     private function allowed(string $owner,string $kind,string $target): bool {

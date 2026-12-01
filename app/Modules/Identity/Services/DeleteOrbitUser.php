@@ -117,6 +117,10 @@ final class DeleteOrbitUser
                 foreach(['billing_entitlements','billing_subscriptions'] as $table)$billingRemoved+=DB::table($table)->where('user_id',$userId)->where('environment','sandbox')->delete();
                 $billingRemoved+=DB::table('billing_purchase_contexts')->where('user_id',$userId)->delete();
             }
+            $removedFavorites=Schema::hasTable('orbit_social_favorites')
+                ? DB::table('orbit_social_favorites')->where(function($q)use($userId){
+                    $q->where('user_id',$userId)->orWhere(fn($t)=>$t->where('kind','person')->where('target_id',$userId));
+                })->delete():0;
             $user->delete();
 
             // Preserve the immutable audit chain without retaining the deleted
@@ -131,6 +135,7 @@ final class DeleteOrbitUser
                 'social_discovery' => $socialDiscovery,
                 'contact_quotas' => $socialContactQuotas,
                 'social_event_outbox' => $socialEvents,
+                'social_favorites' => $removedFavorites,
                 'location_recipient_shares' => $locationRecipientShares,
                 'advertising_m20' => $advertisingSummary,
                 'billing_sandbox_records'=>$billingRemoved,

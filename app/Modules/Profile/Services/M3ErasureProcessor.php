@@ -21,7 +21,7 @@ final class M3ErasureProcessor
         'orbit_account_deletion_requests', 'orbit_data_retention_holds',
         'friend_requests', 'friendships', 'blocks', 'social_graph_revisions',
         'social_discovery_settings', 'social_friend_invites', 'social_contact_lookup_quotas',
-        'social_graph_outbox',
+        'social_graph_outbox', 'orbit_social_favorites',
         'circles', 'circle_members', 'circle_invites', 'circle_permissions',
         'circle_primary_selections',
         'media_objects','media_upload_sessions','media_audience_grants','media_references',
