@@ -199,6 +199,7 @@ final class OtpService
                 // A login code never creates a new account.
                 if ($purpose !== 'signup') return null;
                 $user = OrbitUser::create(['status' => 'active']);
+                NewAccountPrivacy::initialize((string)$user->id);
                 UserIdentity::create([
                     'user_id' => $user->id, 'provider' => $provider, 'provider_subject' => $normalized,
                     'email_norm' => $provider === 'email' ? $normalized : null,

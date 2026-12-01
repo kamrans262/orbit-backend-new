@@ -47,14 +47,14 @@ final class OrbitProfileSettingsTest extends TestCase
                 'moment_default_audience'=>'All Friends',
             ])->assertOk()->assertJsonPath('data.activity_visibility','Everyone')
             ->assertJsonPath('data.moment_default_audience','All Friends')
-            ->assertJsonPath('data.ghost_mode_enabled',true)
-            ->assertJsonPath('data.location_sharing_enabled',false);
+            ->assertJsonPath('data.ghost_mode_enabled',false)
+            ->assertJsonPath('data.location_sharing_enabled',true);
         $this->getJson('/api/v1/me/preferences/privacy')
             ->assertOk()->assertJsonPath('data.presence_visibility','Everyone')
             ->assertJsonPath('data.message_eligibility','Everyone');
         $this->patchJson('/api/v1/me/preferences/privacy',['location_visibility'=>'Everyone'])
             ->assertOk()->assertJsonPath('data.location_visibility','Everyone')
-            ->assertJsonPath('data.location_sharing_enabled',false);
+            ->assertJsonPath('data.location_sharing_enabled',true);
     }
 
     public function test_profile_requires_a_trusted_authenticated_session(): void
@@ -197,15 +197,29 @@ final class OrbitProfileSettingsTest extends TestCase
             ->assertJsonPath('data.ping_notifications_enabled', false);
     }
 
-    public function test_privacy_defaults_are_restrictive_and_ghost_mode_disables_sharing(): void
+    public function test_new_account_discovery_defaults_require_review_and_ghost_mode_disables_sharing(): void
     {
         $session = $this->signIn('privacy@example.test');
         $this->withToken($session['access_token'])->getJson('/api/v1/me/preferences/privacy')
-            ->assertOk()->assertJsonPath('data.location_visibility', 'Nobody')
-            ->assertJsonPath('data.location_sharing_enabled', false)
-            ->assertJsonPath('data.ghost_mode_enabled', true);
+            ->assertOk()->assertJsonPath('data.location_visibility', 'Everyone')
+            ->assertJsonPath('data.location_activity', 'Active')
+            ->assertJsonPath('data.location_sharing_enabled', true)
+            ->assertJsonPath('data.ghost_mode_enabled', false)
+            ->assertJsonPath('data.presence_visibility', 'Nobody')
+            ->assertJsonPath('data.moment_default_audience', 'Nobody');
+        $this->getJson('/api/v1/location/capabilities')->assertOk()
+            ->assertJsonPath('data.global.visibility','Everyone')
+            ->assertJsonPath('data.sharing_active_by_default',false);
+        $this->getJson('/api/v1/me/location/shares')->assertOk()
+            ->assertJsonCount(0,'data.shares');
+        $this->postJson('/api/v1/me/location/samples',[
+            'latitude'=>31.58,'longitude'=>74.33,'accuracy_m'=>10,'observed_at'=>now()->toIso8601String(),
+        ])->assertForbidden();
+        $this->getJson('/api/v1/me/social/discovery')->assertOk()
+            ->assertJsonPath('data.discoverable',true)
+            ->assertJsonPath('data.allow_friend_requests',true);
         $this->patchJson('/api/v1/me/preferences/privacy', [
-            'location_sharing_enabled' => true,
+            'ghost_mode_enabled' => true,'location_sharing_enabled' => true,
         ])->assertOk()->assertJsonPath('data.location_sharing_enabled', false);
         $this->patchJson('/api/v1/me/preferences/privacy', [
             'location_visibility' => 'Friends', 'ghost_mode_enabled' => false,

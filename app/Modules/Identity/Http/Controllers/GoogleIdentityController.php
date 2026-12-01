@@ -55,6 +55,7 @@ final class GoogleIdentityController extends Controller
                             $q->where('provider','email')->where('provider_subject',$google['email']);
                         })->exists()) throw new HttpException(409,'Log in with your existing Orbit account, then link Google in Verified contacts.');
                         $user=OrbitUser::create(['status'=>'active']);
+                        \App\Modules\Identity\Services\NewAccountPrivacy::initialize((string)$user->id);
                         UserIdentity::create(['user_id'=>$user->id,'provider'=>'google',
                             'provider_subject'=>$google['subject'],'email_norm'=>$google['email'],'verified_at'=>now()]);
                         if (str_ends_with($google['email'],'@gmail.com')) {
