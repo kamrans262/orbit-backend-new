@@ -37,7 +37,7 @@ final class OrbitProfileSettingsTest extends TestCase
         return $result;
     }
 
-    public function test_expanded_privacy_values_round_trip_without_public_location(): void
+    public function test_expanded_privacy_values_round_trip_without_automatic_location_sharing(): void
     {
         $session = $this->signIn('privacy-audit@example.test');
         $this->withToken($session['access_token'])
@@ -53,7 +53,8 @@ final class OrbitProfileSettingsTest extends TestCase
             ->assertOk()->assertJsonPath('data.presence_visibility','Everyone')
             ->assertJsonPath('data.message_eligibility','Everyone');
         $this->patchJson('/api/v1/me/preferences/privacy',['location_visibility'=>'Everyone'])
-            ->assertUnprocessable();
+            ->assertOk()->assertJsonPath('data.location_visibility','Everyone')
+            ->assertJsonPath('data.location_sharing_enabled',false);
     }
 
     public function test_profile_requires_a_trusted_authenticated_session(): void

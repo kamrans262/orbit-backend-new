@@ -176,7 +176,7 @@ final class ProfileSettingsController extends Controller
     public function updatePrivacy(Request $request): JsonResponse
     {
         $changes = $request->validate([
-            'location_visibility' => ['sometimes', 'required', Rule::in(['My Circle', 'Friends', 'Selected People', 'Nobody'])],
+            'location_visibility' => ['sometimes', 'required', Rule::in(['Everyone', 'My Circle', 'Friends', 'Selected People', 'Nobody'])],
             'location_activity' => ['sometimes', 'required', Rule::in(['Active', 'While moving', 'Off'])],
             'location_sharing_enabled' => ['sometimes', 'required', 'boolean'],
             'ghost_mode_enabled' => ['sometimes', 'required', 'boolean'],

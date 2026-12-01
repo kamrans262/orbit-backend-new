@@ -27,7 +27,7 @@ final class LocationService
             'can_view_without_device_location'=>true,
             'sharing_active_by_default'=>false,
             'global'=>$this->policy->privacy($user),
-            'supported_audiences'=>['person','circle'],
+            'supported_audiences'=>['person','circle','everyone'],
             'supported_precisions'=>['precise','approximate'],
             'supported_durations'=>['one_hour','until_tonight','manual','always',
                 ...(config('orbit_location.until_leaving_enabled')===true ? ['until_leaving'] : [])],
@@ -66,6 +66,9 @@ final class LocationService
         $target=$data['audience_id'];
         abort_unless($this->policy->mayCreate($owner,$type,$target),403,'Location sharing not allowed.');
         $duration=$data['duration'];
+        abort_if($type==='everyone' && ($data['precision']!=='approximate'
+            || !in_array($duration,['one_hour','until_tonight'],true)),422,
+            'Everyone requires approximate location and a time-limited share.');
         if ($duration==='until_leaving') {
             abort_unless(config('orbit_location.until_leaving_enabled')===true,422,
                 'Departure sharing is awaiting policy approval.');
@@ -85,6 +88,7 @@ final class LocationService
         return DB::transaction(function () use ($owner,$data,$type,$target,$duration,$expiry): array {
             // Serializes simultaneous creates for the same owner across trusted devices.
             DB::table('orbit_users')->where('id',$owner)->lockForUpdate()->first();
+            abort_unless($this->policy->mayCreate($owner,$type,$target),403,'Location sharing not allowed.');
             $active=DB::table('location_shares')->where('owner_id',$owner)->where('status','active')->get();
             $matches=$active->filter(fn ($r)=>$r->audience_type===$type && $r->audience_id===$target);
             $newTarget=$matches->isEmpty();
@@ -365,6 +369,30 @@ final class LocationService
         $max=(int)config('orbit_location.max_map_candidates',200);
         $candidates=$q->orderBy('s.owner_id')->limit($max+1)->select('s.*')->get();
         abort_if($candidates->count()>$max,422,'Map scope is too large.');
+        // Everyone is an explicitly reviewed, expiring approximate share.
+        // Do not fan out GPS events to the entire user base. Authenticated
+        // map polling returns a bounded recent set alongside private grants.
+        if ($circleId===null && $candidates->count()<$max) {
+            $everyone=DB::table('location_shares as s')
+                ->join('location_latest as l','l.owner_id','=','s.owner_id')
+                ->join('orbit_users as u','u.id','=','s.owner_id')
+                ->where('s.audience_type','everyone')
+                ->where('s.audience_id',LocationPolicy::EVERYONE_ID)
+                ->where('s.owner_id','!=',$viewer)
+                ->where('s.status','active')->whereNull('s.revoked_at')
+                ->where('s.expires_at','>',now())->where('l.expires_at','>',now())
+                ->where('u.status','active')->whereNull('u.deletion_requested_at')
+                ->whereNotExists(function($q)use($viewer){
+                    $q->selectRaw('1')->from('blocks as b')
+                        ->where(function($d)use($viewer){
+                            $d->where(fn($x)=>$x->where('b.blocker_id',$viewer)->whereColumn('b.blocked_id','s.owner_id'))
+                              ->orWhere(fn($x)=>$x->where('b.blocked_id',$viewer)->whereColumn('b.blocker_id','s.owner_id'));
+                        });
+                })
+                ->orderByDesc('l.received_at')->orderBy('s.owner_id')
+                ->limit($max-$candidates->count())->select('s.*')->get();
+            $candidates=$candidates->concat($everyone);
+        }
         $pins=[];
         foreach ($candidates as $share) {
             if (!$this->policy->visibleTo($share,$viewer)) continue;

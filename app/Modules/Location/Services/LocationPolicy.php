@@ -11,6 +11,8 @@ use Illuminate\Support\Facades\DB;
 /** Deny-first source of truth for M10 reads AND writes. M9 status != location. */
 final class LocationPolicy
 {
+    public const EVERYONE_ID = '00000000-0000-4000-8000-000000000000';
+
     public function __construct(
         private readonly SocialGraphService $social,
         private readonly CircleAccessPolicy $circles,
@@ -46,9 +48,12 @@ final class LocationPolicy
         if (!$this->enabled()) return false;
         $p=$this->privacy($owner);
         if ($p['ghost'] || !$p['sharing'] || $p['activity']==='Off') return false;
-        return $audienceType==='circle'
-            ? $p['visibility']==='My Circle'
-            : in_array($p['visibility'],['Friends','Selected People'],true);
+        return match($audienceType) {
+            'everyone' => $p['visibility']==='Everyone',
+            'circle' => $p['visibility']==='My Circle',
+            'person' => in_array($p['visibility'],['Friends','Selected People'],true),
+            default => false,
+        };
     }
 
     public function canOwnCircle(string $circle,string $owner): bool
@@ -62,6 +67,7 @@ final class LocationPolicy
     public function mayCreate(string $owner,string $type,string $target): bool
     {
         if (!$this->globalAllows($owner,$type)) return false;
+        if ($type==='everyone') return $target===self::EVERYONE_ID;
         if ($type==='circle') return $this->canOwnCircle($target,$owner);
         return $type==='person' && $target!==$owner
             && OrbitUser::query()->whereKey($target)->where('status','active')
@@ -85,6 +91,11 @@ final class LocationPolicy
                 ->whereNull('deletion_requested_at')->exists()
             || $this->social->isBlockedEitherWay($viewer,$owner)) return false;
 
+        if ($share->audience_type==='everyone') {
+            return $share->audience_id===self::EVERYONE_ID && $share->precision==='approximate'
+                && OrbitUser::query()->whereKey($owner)->where('status','active')
+                    ->whereNull('deletion_requested_at')->exists();
+        }
         if ($share->audience_type==='person') {
             return $share->audience_id===$viewer && $this->social->isFriend($viewer,$owner);
         }
@@ -104,6 +115,7 @@ final class LocationPolicy
 
     public function effectivePrecision(object $share): string
     {
+        if ($share->audience_type==='everyone') return 'approximate';
         if ($share->audience_type!=='circle') return (string)$share->precision;
         $row=DB::table('circle_permissions')->where('circle_id',$share->audience_id)
             ->where('scope_key','user:'.$share->owner_id)->where('permission_key','location')

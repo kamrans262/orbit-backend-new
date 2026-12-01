@@ -74,6 +74,33 @@ final class OrbitM10LocationTest extends TestCase
         ])->assertAccepted()->assertJsonPath('data.realtime_available',false);
     }
 
+    public function test_everyone_requires_review_expiry_and_approximation_and_honors_block(): void
+    {
+        [$owner,$ownerToken]=$this->person('everyoneowner');
+        [$viewer,$viewerToken]=$this->person('everyoneviewer');
+        $target=\App\Modules\Location\Services\LocationPolicy::EVERYONE_ID;
+        $this->privacy($owner->id,'Everyone');
+        $body=['audience_type'=>'everyone','audience_id'=>$target,'precision'=>'approximate',
+            'duration'=>'one_hour','reviewed'=>true];
+        $this->withToken($viewerToken)->getJson('/api/v1/location/map')->assertOk()->assertJsonCount(0,'data.markers');
+        $this->withToken($ownerToken)->postJson('/api/v1/me/location/shares',[...$body,'reviewed'=>false])->assertUnprocessable();
+        $this->withToken($ownerToken)->postJson('/api/v1/me/location/shares',[...$body,'precision'=>'precise'])->assertUnprocessable();
+        $this->withToken($ownerToken)->postJson('/api/v1/me/location/shares',[...$body,'duration'=>'manual'])->assertUnprocessable();
+        $this->withToken($ownerToken)->postJson('/api/v1/me/location/shares',[...$body,'audience_id'=>$viewer->id])->assertForbidden();
+        $id=$this->share($ownerToken,'everyone',$target);
+        $this->sample($ownerToken);
+        $this->withToken($viewerToken)->getJson('/api/v1/location/map')->assertOk()
+            ->assertJsonCount(1,'data.markers')->assertJsonPath('data.markers.0.user_id',$owner->id)
+            ->assertJsonPath('data.markers.0.precision','approximate')
+            ->assertJsonMissingPath('data.markers.0.accuracy_m');
+        DB::table('blocks')->insert(['blocker_id'=>$owner->id,'blocked_id'=>$viewer->id,'created_at'=>now()]);
+        $this->withToken($viewerToken)->getJson('/api/v1/location/map')->assertOk()->assertJsonCount(0,'data.markers');
+        DB::table('blocks')->delete();
+        $this->withToken($ownerToken)->patchJson('/api/v1/me/preferences/privacy',['ghost_mode_enabled'=>true])->assertOk();
+        $this->withToken($viewerToken)->getJson('/api/v1/location/map')->assertOk()->assertJsonCount(0,'data.markers');
+        $this->assertDatabaseHas('location_shares',['id'=>$id,'status'=>'revoked']);
+    }
+
     public function test_disabled_unauthenticated_and_untrusted_fail_closed(): void
     {
         [$alice,$token,$device]=$this->person('alice');

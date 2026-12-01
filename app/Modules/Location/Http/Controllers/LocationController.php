@@ -47,7 +47,7 @@ final class LocationController extends Controller
     {
         [$user]=$this->who($r);
         $d=$r->validate([
-            'audience_type'=>['required',Rule::in(['person','circle'])],
+            'audience_type'=>['required',Rule::in(['person','circle','everyone'])],
             'audience_id'=>['required','uuid'],
             'precision'=>['required',Rule::in(['approximate','precise'])],
             'duration'=>['required',Rule::in(['one_hour','until_tonight','manual','always','until_leaving'])],
