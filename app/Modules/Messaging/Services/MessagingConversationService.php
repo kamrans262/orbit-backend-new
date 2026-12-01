@@ -72,7 +72,11 @@ final class MessagingConversationService
         ]);
         $row=DB::table('messaging_conversations')->where('circle_id',$circle)->first();
         $row=$this->refreshEpoch($row);
-        return $this->present($row,$viewer);
+        // The app must encrypt only for the same consented recipients as
+        // the server's sender-key and message publication policies.
+        return array_merge($this->present($row,$viewer),[
+            'recipient_user_ids'=>$this->access->recipients($row,$viewer),
+        ]);
     }
 
     /**

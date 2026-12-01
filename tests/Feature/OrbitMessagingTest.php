@@ -932,7 +932,7 @@ final class OrbitMessagingTest extends TestCase
         }
         $thread=$this->withToken($ta)->getJson(
             '/api/v1/circles/'.$circle.'/messages/conversation'
-        )->assertOk()->json('data');
+        )->assertOk()->assertJsonPath('data.recipient_user_ids.0',$b->id)->json('data');
         config([
             'orbit_messaging.e2ee_client_verified'=>true,
             'orbit_messaging.approved_protocols'=>['orbit-m13-olm-megolm-v1'],

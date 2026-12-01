@@ -150,7 +150,7 @@ final class MessagingKeyService
             $records=DB::table('messaging_device_keys as k')
                 ->join('devices as d','d.id','=','k.device_id')
                 ->where('k.user_id',$target)->where('d.user_id',$target)
-                ->where('d.trust_state','trusted')->whereNull('d.revoked_at')
+                ->where('d.trust_state','trusted')->whereNotNull('d.public_key')->whereNull('d.revoked_at')
                 ->orderBy('k.device_id')
                 ->limit((int)config('orbit_messaging.max_direct_devices',12)+1)
                 ->get(['k.device_id','k.identity_ed25519','k.signed_prekey_x25519',
@@ -188,7 +188,11 @@ final class MessagingKeyService
                     ]:null,
                 ];
             }
-            return ['user_id'=>$target,'devices'=>$devices];
+            // Match the publication roster: a missing trusted device key
+            // is a setup issue, not an unexplained envelope mismatch.
+            $trusted=DB::table('devices')->where('user_id',$target)
+                ->where('trust_state','trusted')->whereNotNull('public_key')->whereNull('revoked_at')->count();
+            return ['user_id'=>$target,'devices'=>$devices,'trusted_device_count'=>$trusted];
         });
     }
 
