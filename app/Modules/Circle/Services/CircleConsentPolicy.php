@@ -88,6 +88,16 @@ final class CircleConsentPolicy
         return true;
     }
 
+    /** Messaging alone defaults to allowed when global Circle messaging
+     * permits it. Missing records are a default, not fabricated consent.
+     * Explicit disabled, expired or invalid records never fall back.
+     * Callers must enforce membership, role, blocks and global privacy.
+     */
+    public function messageAllowed(?object $record): bool
+    {
+        return $record===null || $this->consentCurrentlyValid($record,'message');
+    }
+
     /** Always revocable by the subject, even in a temporary read-only Circle. */
     public function revoke(string $circleId, string $subject,
         string $capability): void

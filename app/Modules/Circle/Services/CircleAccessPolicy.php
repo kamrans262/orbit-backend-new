@@ -87,6 +87,7 @@ final class CircleAccessPolicy
             ->where('scope_key','user:'.$subject)
             ->where('subject_user_id',$subject)
             ->where('permission_key',$capability)->first();
+        if($capability==='message')return app(CircleConsentPolicy::class)->messageAllowed($grant);
         return $grant !== null &&
             app(CircleConsentPolicy::class)->consentCurrentlyValid($grant,$capability);
     }

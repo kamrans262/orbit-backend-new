@@ -209,7 +209,8 @@ final class MessagingConversationService
             'enabled'=>$this->access->circleSenderAllowed($circle,$subject),
             'global_eligibility'=>$global,
             'consent_available'=>config('orbit_circle.consumer_enabled.message')===true && $member->role!=='restricted',
-            'requested'=>$row!==null && (bool)$row->enabled,
+            'requested'=>$row===null || (bool)$row->enabled,
+            'default_allowed'=>$row===null,
         ];
     }
 

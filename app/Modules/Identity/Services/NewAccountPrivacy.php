@@ -22,7 +22,7 @@ final class NewAccountPrivacy
                 'presence_visibility'=>'Nobody',
                 'activity_visibility'=>'Nobody',
                 'ping_eligibility'=>'Nobody',
-                'message_eligibility'=>'Nobody',
+                'message_eligibility'=>'My Circle',
                 'moment_default_audience'=>'Nobody',
                 'read_receipts_enabled'=>false,
             ],JSON_THROW_ON_ERROR),

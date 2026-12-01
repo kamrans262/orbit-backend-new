@@ -30,6 +30,7 @@ final class MessagingTypingService
         $row=DB::table('circle_permissions')->where('circle_id',$conversation->circle_id)
             ->where('scope_key','user:'.$user)->where('subject_user_id',$user)
             ->where('permission_key','message')->first();
+        if(!$this->access->circleSenderAllowed((string)$conversation->circle_id,$user))return false;
         if(!$row || !app(CircleConsentPolicy::class)->consentCurrentlyValid($row,'message')) {
             return false;
         }
@@ -82,9 +83,19 @@ final class MessagingTypingService
         $row=DB::table('circle_permissions')->where('circle_id',$circle)
             ->where('scope_key','user:'.$user)->where('subject_user_id',$user)
             ->where('permission_key','message')->lockForUpdate()->first();
-        abort_unless($row && app(CircleConsentPolicy::class)
-            ->consentCurrentlyValid($row,'message'),403,
-            'Enable Circle messaging consent first.');
+        abort_unless($this->access->circleSenderAllowed($circle,$user),403,'Enable Circle messaging first.');
+        if(!$row){
+            // Explicit typing choice creates a scoped record; no implicit
+            // typing or presence disclosure for default message access.
+            DB::table('circle_permissions')->insertOrIgnore([
+                'circle_id'=>$circle,'scope_key'=>'user:'.$user,'subject_user_id'=>$user,
+                'permission_key'=>'message','enabled'=>true,'expires_at'=>null,
+                'value_json'=>json_encode(['reviewed'=>true,'audience'=>'circle','duration'=>'persistent','typing_enabled'=>$enabled],JSON_THROW_ON_ERROR),
+                'updated_at'=>now(),
+            ]);
+            $row=DB::table('circle_permissions')->where('circle_id',$circle)->where('scope_key','user:'.$user)->where('permission_key','message')->lockForUpdate()->first();
+        }
+        abort_unless($row && app(CircleConsentPolicy::class)->consentCurrentlyValid($row,'message'),403,'Enable Circle messaging consent first.');
         $options=json_decode((string)$row->value_json,true);
         abort_unless(is_array($options),403);
         $options['typing_enabled']=$enabled;

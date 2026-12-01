@@ -512,7 +512,7 @@ final class OrbitMessagingTest extends TestCase
             ->assertJsonPath('data.read_users',1);
     }
 
-    public function test_circle_requires_individual_consent_and_rotates_epoch_after_membership_change(): void
+    public function test_circle_default_messaging_and_epoch_rotation_after_membership_change(): void
     {
         [$a,$ta,$da]=$this->person('A');
         [$b,$tb,$db]=$this->person('B');
@@ -525,8 +525,11 @@ final class OrbitMessagingTest extends TestCase
         ]);
         $this->privacy($a,'My Circle');$this->privacy($b,'My Circle');
         $this->keys($ta,$da);$this->keys($tb,$db);
-        $this->withToken($ta)->getJson('/api/v1/circles/'.$id.'/messages')
-            ->assertNotFound();
+        $this->withToken($ta)->getJson('/api/v1/circles/'.$id.'/messages')->assertOk();
+        $this->getJson('/api/v1/me/messaging/circles/'.$id.'/consent')->assertOk()->assertJsonPath('data.enabled',true)->assertJsonPath('data.default_allowed',true);
+        $this->withToken($tb)->putJson('/api/v1/me/messaging/circles/'.$id.'/consent',['enabled'=>false])->assertOk();
+        $this->getJson('/api/v1/circles/'.$id.'/messages')->assertNotFound();
+        $this->withToken($ta)->getJson('/api/v1/circles/'.$id.'/messages/conversation')->assertOk()->assertJsonCount(0,'data.recipient_user_ids');
         foreach([[$ta,$a],[$tb,$b]] as [$token,$member]){
             $this->withToken($token)->putJson('/api/v1/me/messaging/circles/'.$id.'/consent',
                 ['enabled'=>true,'confirm'=>true])->assertOk()

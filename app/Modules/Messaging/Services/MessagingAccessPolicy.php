@@ -50,8 +50,7 @@ final class MessagingAccessPolicy
         $grant=DB::table('circle_permissions')->where('circle_id',$circle)
             ->where('subject_user_id',$sender)->where('scope_key','user:'.$sender)
             ->where('permission_key','message')->first();
-        return $grant !== null
-            && app(CircleConsentPolicy::class)->consentCurrentlyValid($grant,'message');
+        return app(CircleConsentPolicy::class)->messageAllowed($grant);
     }
 
     public function assertCircle(string $circle, string $sender): void
