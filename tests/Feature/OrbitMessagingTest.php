@@ -142,6 +142,28 @@ final class OrbitMessagingTest extends TestCase
         $this->putJson($path,['enabled'=>true,'confirm'=>true])->assertStatus(503);
     }
 
+    public function test_pilot_is_allowlisted_and_does_not_claim_production_verification(): void
+    {
+        [$a,$ta]=$this->person('Pilot A');[$b,$tb]=$this->person('Pilot B');
+        [$c,$tc]=$this->person('Not in pilot');
+        config(['orbit_messaging.e2ee_client_verified'=>false,
+            'orbit_messaging.pilot_enabled'=>true,'orbit_messaging.pilot_user_ids'=>[$a->id,$b->id]]);
+        foreach([$a,$b,$c] as $person)$this->privacy($person,'Everyone');
+        $this->withToken($ta)->getJson('/api/v1/messaging/capabilities')
+            ->assertOk()->assertJsonPath('data.e2ee_client_verified',false)
+            ->assertJsonPath('data.pilot_enabled',true)
+            ->assertJsonPath('data.approved_protocols.0','orbit-m13-olm-megolm-v1');
+        $this->withToken($tc)->getJson('/api/v1/messaging/capabilities')
+            ->assertOk()->assertJsonPath('data.pilot_enabled',false)
+            ->assertJsonCount(0,'data.approved_protocols');
+        $policy=app(\App\Modules\Messaging\Services\MessagingAccessPolicy::class);
+        $this->assertTrue($policy->canDirect($a->id,$b->id));
+        $this->assertFalse($policy->canDirect($a->id,$c->id));
+        $this->assertFalse(\App\Modules\Messaging\Services\MessagingReleaseGate::pilotFor($c->id));
+        config(['orbit_messaging.pilot_enabled'=>false]);
+        $this->assertSame([],\App\Modules\Messaging\Services\MessagingReleaseGate::protocols($a->id));
+    }
+
     private function setupDirect(): array
     {
         [$a,$ta,$da]=$this->person('A');

@@ -26,7 +26,8 @@ final class MessagingAccessPolicy
 
     public function canDirect(string $first, string $second): bool
     {
-        return $first !== $second
+        return MessagingReleaseGate::inScope($first) && MessagingReleaseGate::inScope($second)
+            && $first !== $second
             && $this->social->canInteract($first,$second,'message')
             && $this->social->canInteract($second,$first,'message');
     }
@@ -38,7 +39,7 @@ final class MessagingAccessPolicy
 
     public function circleSenderAllowed(string $circle, string $sender): bool
     {
-        if (config('orbit_circle.consumer_enabled.message') !== true ||
+        if (!MessagingReleaseGate::inScope($sender) || config('orbit_circle.consumer_enabled.message') !== true ||
             !$this->circles->isMember($circle,$sender)) return false;
         $member=DB::table('circle_members')->where('circle_id',$circle)
             ->where('user_id',$sender)->whereNull('removed_at')->first();
@@ -68,6 +69,7 @@ final class MessagingAccessPolicy
 
     public function canDiscoverKeys(string $viewer,string $recipient): bool
     {
+        if(!MessagingReleaseGate::inScope($viewer)||!MessagingReleaseGate::inScope($recipient))return false;
         if($viewer===$recipient)return true;
         if($this->canDirect($viewer,$recipient))return true;
         if(config('orbit_circle.consumer_enabled.message')!==true)return false;

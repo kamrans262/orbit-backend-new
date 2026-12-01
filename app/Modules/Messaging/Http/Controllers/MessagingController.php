@@ -3,6 +3,7 @@ namespace App\Modules\Messaging\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Messaging\Services\MessagingAccessPolicy;
+use App\Modules\Messaging\Services\MessagingReleaseGate;
 use App\Modules\Messaging\Services\MessagingConversationService;
 use App\Modules\Messaging\Services\MessagingEnvelopeService;
 use App\Modules\Messaging\Services\MessagingKeyService;
@@ -50,8 +51,8 @@ final class MessagingController extends Controller
             'circle_enabled'=>$this->conversations->ready()
                 && config('orbit_circle.consumer_enabled.message')===true,
             'e2ee_client_verified'=>config('orbit_messaging.e2ee_client_verified')===true,
-            'approved_protocols'=>config('orbit_messaging.e2ee_client_verified')===true
-                ?array_values((array)config('orbit_messaging.approved_protocols',[])):[],
+            'pilot_enabled'=>MessagingReleaseGate::pilotFor((string)$session->user_id),
+            'approved_protocols'=>MessagingReleaseGate::protocols((string)$session->user_id),
             'key_signature_available'=>function_exists('sodium_crypto_sign_verify_detached')
                 && function_exists('sodium_crypto_scalarmult'),
             'can_send_messages'=>
@@ -79,6 +80,7 @@ final class MessagingController extends Controller
     {
         $session=$this->session($r);
         $this->conversations->assertReady();
+        abort_unless(MessagingReleaseGate::inScope((string)$session->user_id),403,'Messaging pilot account required.');
         abort_if(array_diff(array_keys($r->all()),[
             'identity_ed25519','signed_prekey_x25519','signed_prekey_signature',
             'signed_prekey_id','confirm_key_rotation','one_time_prekeys'])!==[],

@@ -12,13 +12,9 @@ final class MessagingSenderKeyService
         private readonly MessagingAccessPolicy $access
     ) {}
 
-    private function assertProtocol(string $protocol): void
+    private function assertProtocol(string $user,string $protocol): void
     {
-        abort_unless(config('orbit_messaging.e2ee_client_verified')===true,
-            503,'Verified Circle encryption is required.');
-        $allowed=config('orbit_messaging.approved_protocols',[]);
-        abort_unless(is_array($allowed) && in_array($protocol,$allowed,true),
-            422,'Unapproved sender-key protocol.');
+        MessagingReleaseGate::assertProtocol($user,$protocol);
     }
 
     private function binary(string $encoded,int $min,int $max): void
@@ -43,7 +39,7 @@ final class MessagingSenderKeyService
         array $input): array
     {
         $this->conversations->assertReady();
-        $this->assertProtocol($input['protocol']);
+        $this->assertProtocol($user,$input['protocol']);
         $this->access->assertConversation($thread,$user);
         abort_unless($thread->kind==='circle',422,'Circle conversation required.');
         $sorted=[];

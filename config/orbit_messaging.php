@@ -4,6 +4,8 @@ return [
     // separately pass review before the app represents secure chat as ready.
     'enabled'=>(bool) env('ORBIT_MESSAGING_ENABLED',true),
     'https_enabled'=>true,
+    'pilot_enabled'=>(bool)env('ORBIT_MESSAGING_PILOT_ENABLED',false),
+    'pilot_user_ids'=>array_values(array_filter(array_map('trim',explode(',',(string)env('ORBIT_MESSAGING_PILOT_USER_IDS',''))))),
     // Safety barrier: only a separately security-reviewed client release may
     // enable encrypted sends. HTTPS mailbox availability is not E2EE proof.
     // Default stays OFF until mobile source review, signed native library
