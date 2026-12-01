@@ -55,6 +55,31 @@ final class OrbitM4SocialGraphTest extends TestCase
         return $user;
     }
 
+    public function test_everyone_contact_and_presence_are_opt_in_and_block_overrides(): void
+    {
+        [$viewer] = $this->identity('audienceviewer');
+        [$owner] = $this->identity('audienceowner');
+        $policy = app(SocialRelationPolicy::class);
+        $privacy = ['ping_eligibility'=>'Everyone', 'message_eligibility'=>'Everyone',
+            'presence_visibility'=>'Everyone', 'activity_visibility'=>'Everyone',
+            'ghost_mode_enabled'=>false, 'location_sharing_enabled'=>true, 'location_visibility'=>'Friends'];
+        DB::table('orbit_user_preferences')->insert(['user_id'=>$owner->id,
+            'privacy'=>json_encode($privacy), 'created_at'=>now(), 'updated_at'=>now()]);
+        foreach (['ping','message','presence'] as $capability)
+            $this->assertTrue($policy->canInteract($viewer->id,$owner->id,$capability));
+        $this->assertFalse($policy->canInteract($viewer->id,$owner->id,'location'));
+        $this->assertFalse($policy->canInteract($viewer->id,$owner->id,'activity'));
+        $this->assertFalse(app(\App\Modules\Messaging\Services\MessagingAccessPolicy::class)
+            ->canDirect($viewer->id,$owner->id)); // Mutual consent remains required.
+        DB::table('orbit_user_preferences')->where('user_id',$owner->id)
+            ->update(['privacy'=>json_encode([...$privacy,'ghost_mode_enabled'=>true])]);
+        $this->assertFalse($policy->canInteract($viewer->id,$owner->id,'presence'));
+        DB::table('blocks')->insert(['blocker_id'=>$owner->id,'blocked_id'=>$viewer->id,
+            'created_at'=>now(),'updated_at'=>now()]);
+        foreach (['ping','message','presence','location','activity'] as $capability)
+            $this->assertFalse($policy->canInteract($viewer->id,$owner->id,$capability));
+    }
+
     public function test_unauthenticated_or_untrusted_devices_cannot_use_social_endpoints(): void
     {
         [$a,$token,$device] = $this->identity('security');

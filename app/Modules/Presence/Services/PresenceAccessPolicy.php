@@ -43,6 +43,25 @@ final class PresenceAccessPolicy
         ];
     }
 
+    /** Direct social status: no coordinates, history, device IDs or group membership.
+     * Consumers must first authorize access to the person's social preview. */
+    public function directSnapshot(string $viewer, string $subject): ?array
+    {
+        if (!$this->enabled() || !app(\App\Modules\Social\Services\SocialRelationPolicy::class)
+                ->canInteract($viewer, $subject, 'presence')) return null;
+        try {
+            $state = app(PresenceLeaseStore::class)->snapshot($subject);
+            if ($state === null) return null;
+            $expires = \Illuminate\Support\Carbon::parse($state['expires_at']);
+            // A direct social read cannot be cached beyond the normal recheck window.
+            return ['user_id' => $subject, 'state' => $state['state'],
+                'expires_at' => ($expires->lt(now()->addSeconds(25))
+                    ? $expires : now()->addSeconds(25))->toIso8601String()];
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
     public function canView(string $circle,string $viewer,string $subject): bool
     {
         if (!$this->enabled() || $viewer === $subject || !$this->userActive($viewer)

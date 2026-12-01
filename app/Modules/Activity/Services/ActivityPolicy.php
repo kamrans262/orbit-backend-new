@@ -59,9 +59,16 @@ final class ActivityPolicy
 
         if ($event->source_type === 'moment') {
             $moment = DB::table('moments')->where('id', $event->source_id)->first();
-            return $moment !== null
-                && $moment->creator_id === $event->actor_user_id
-                && $this->moments->context($moment, $viewer) !== null;
+            if ($moment === null || $moment->creator_id !== $event->actor_user_id) return false;
+            $context = $this->moments->context($moment, $viewer);
+            if ($context === null) return false;
+            if ($viewer === $event->actor_user_id) return true;
+            $audience = $this->checkIns->privacy((string)$event->actor_user_id)['activity_visibility'] ?? 'Nobody';
+            // The Activity feed is a separate visibility boundary; never widen the Moment grant.
+            return $audience === 'Everyone'
+                || ($audience === 'Friends' && app(\App\Modules\Social\Services\SocialRelationPolicy::class)
+                    ->canInteract($viewer, (string)$event->actor_user_id, 'activity'))
+                || ($audience === 'My Circle' && str_starts_with($context, 'circle:'));
         }
         if ($event->source_type === 'check_in') {
             $checkIn = DB::table('checkins')->where('id', $event->source_id)->first();

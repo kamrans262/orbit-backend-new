@@ -87,15 +87,17 @@ final class SocialGraphController extends Controller
             && $social->relationship($viewer, $subject->id) === 'none') {
             abort(404, 'Person unavailable.');
         }
-        // Bio, contact details, location, presence, Circle lists and mutual counts stay private.
+        // Bio, contact details, location, Circle lists and mutual counts stay private.
         return $this->send([
             'id' => $subject->id, 'display_name' => $subject->display_name,
             'username' => $subject->username,
             'relationship' => $social->relationship($viewer, $subject->id),
             // Viewer-specific effective decisions, not raw private preferences.
-            'can_ping' => app(\App\Modules\Social\Services\SocialRelationPolicy::class)
+            'presence' => app(\App\Modules\Presence\Services\PresenceAccessPolicy::class)
+                ->directSnapshot($viewer, (string)$subject->id),
+            'can_ping' => config('orbit_ping.enabled') === true && app(\App\Modules\Social\Services\SocialRelationPolicy::class)
                 ->canInteract($viewer, (string)$subject->id, 'ping'),
-            'can_message' => app(\App\Modules\Messaging\Services\MessagingAccessPolicy::class)
+            'can_message' => config('orbit_messaging.enabled') === true && app(\App\Modules\Messaging\Services\MessagingAccessPolicy::class)
                 ->canDirect($viewer, (string)$subject->id),
         ]);
     }
@@ -116,7 +118,9 @@ final class SocialGraphController extends Controller
             if (!$users->has($id) || $social->isBlockedEitherWay($viewer, $id)) continue;
             $u = $users->get($id);
             $result[] = ['id' => $u->id, 'username' => $u->username,
-                'display_name' => $u->display_name, 'relationship' => 'friend'];
+                'display_name' => $u->display_name, 'relationship' => 'friend',
+                'presence' => app(\App\Modules\Presence\Services\PresenceAccessPolicy::class)
+                    ->directSnapshot($viewer, (string)$u->id)];
         }
         return $this->send(['items' => $result, 'page' => $page->currentPage(),
             'has_more' => $page->hasMorePages(), 'revision' => $social->currentRevision($viewer)]);

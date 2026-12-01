@@ -53,8 +53,8 @@ final class SocialRelationPolicy
         // until M5 membership and per-person consent records exist.
         if ($capability === 'presence' && ($privacy['ghost_mode_enabled'] ?? true) !== false) return false;
         // Everyone is an opt-in for authenticated, active, nonblocked direct contact.
-        // Private activity/presence still require their existing scoped authorization.
-        if ($audience === 'Everyone' && in_array($capability, ['ping', 'message'], true)) return true;
+        // Presence is a short-lived status only; activity requires a source-specific grant.
+        if ($audience === 'Everyone' && in_array($capability, ['ping', 'message', 'presence'], true)) return true;
         return in_array($audience, ['Friends', 'Everyone'], true)
             && $this->graph->isFriend($viewer, $subject);
     }
