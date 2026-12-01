@@ -1,7 +1,7 @@
 name: Orbit M13 focused ciphertext messaging verification
 on:
   push:
-    branches: [feature/m9-presence-backend-admin]
+    branches: [feature/m24-comprehensive-admin-2026-11-24]
     paths:
       - '.github/workflows/orbit-m13-messaging-tests.yml'
       - 'app/Modules/Messaging/**'
@@ -81,4 +81,4 @@ jobs:
           php -l routes/admin.php
           php -l tests/Feature/OrbitMessagingTest.php
       - name: Focused encrypted messaging, consent and Admin tests
-        run: php artisan test --compact --filter='OrbitMessagingTest'
+        run: php artisan test --compact --filter='OrbitMessagingTest|OrbitMessagingAdminTest'

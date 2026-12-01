@@ -49,6 +49,12 @@ final class MessagingKeyService
             $seen[$item['key_id']]=true;
         }
         return DB::transaction(function() use($user,$device,$input,$new):array{
+            // Lock the existing device, not a potentially absent key row.
+            $locked=DB::table('devices')->where('id',$device)->where('user_id',$user)
+                ->lockForUpdate()->first();
+            abort_unless($locked && $locked->trust_state==='trusted'
+                && $locked->revoked_at===null && $locked->public_key!==null,403,'Trusted device required.');
+            $this->access->assertSession($user,$device);
             $old=DB::table('messaging_device_keys')
                 ->where('device_id',$device)->lockForUpdate()->first();
             $rotation=$old && ($old->identity_ed25519!==$input['identity_ed25519']
@@ -107,8 +113,8 @@ final class MessagingKeyService
             }
             return ['device_id'=>$device,'key_version'=>$version,
                 'fingerprint'=>hash('sha256',$input['identity_ed25519']),
-                'rotation'=>$rotation,'registered'=>true];
-        });
+                'rotation'=>(bool)$rotation,'registered'=>true];
+        },3);
     }
 
     public function mine(string $user,string $device): array

@@ -50,6 +50,10 @@ final class MessagingController extends Controller
             'circle_enabled'=>$this->conversations->ready()
                 && config('orbit_circle.consumer_enabled.message')===true,
             'e2ee_client_verified'=>config('orbit_messaging.e2ee_client_verified')===true,
+            'approved_protocols'=>config('orbit_messaging.e2ee_client_verified')===true
+                ?array_values((array)config('orbit_messaging.approved_protocols',[])):[],
+            'key_signature_available'=>function_exists('sodium_crypto_sign_verify_detached')
+                && function_exists('sodium_crypto_scalarmult'),
             'can_send_messages'=>
                 app(\App\Modules\Messaging\Services\MessagingSendRestrictionService::class)->provisioned()
                 && !app(\App\Modules\Messaging\Services\MessagingSendRestrictionService::class)
