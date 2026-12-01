@@ -131,6 +131,7 @@ final class OrbitMessagingTest extends TestCase
             ->assertJsonPath('data.global_eligibility','Nobody')->assertJsonPath('data.consent_available',true);
         $this->putJson($path,['enabled'=>true,'confirm'=>true])->assertForbidden();
         $this->privacy($a,'My Circle');
+        $this->putJson($path,['enabled'=>true,'confirm'=>true,'expected_global_eligibility'=>'Everyone'])->assertConflict();
         $this->putJson($path,['enabled'=>true,'confirm'=>false])->assertUnprocessable();
         $this->putJson($path,['enabled'=>true,'confirm'=>true])->assertOk()->assertJsonPath('data.enabled',true);
         $this->getJson($path)->assertOk()->assertJsonPath('data.enabled',true);

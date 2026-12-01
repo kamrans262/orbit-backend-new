@@ -209,12 +209,18 @@ final class MessagingConversationService
         ];
     }
 
-    public function updateConsent(string $circle,string $subject,bool $enabled): array
+    public function updateConsent(string $circle,string $subject,bool $enabled,?string $expectedGlobal=null): array
     {
-        return DB::transaction(function()use($circle,$subject,$enabled){
+        return DB::transaction(function()use($circle,$subject,$enabled,$expectedGlobal){
         DB::table('orbit_users')->where('id',$subject)->lockForUpdate()->first();
         if($enabled){
             abort_unless(config('orbit_circle.consumer_enabled.message')===true,503,'Circle messaging is disabled.');
+            $raw=DB::table('orbit_user_preferences')->where('user_id',$subject)->lockForUpdate()->value('privacy');
+            $privacy=is_string($raw)?json_decode($raw,true):[];
+            if($expectedGlobal!==null){
+                abort_unless(($privacy['message_eligibility']??'Nobody')===$expectedGlobal,
+                    409,'Messaging privacy changed. Review the permission again.');
+            }
             abort_unless($this->access->circleSenderAllowed($circle,$subject)
                 || $this->canStartConsent($circle,$subject),403,'Circle privacy does not allow messaging.');
         }else{
@@ -233,7 +239,8 @@ final class MessagingConversationService
         ]);
         if(app(\App\Modules\Realtime\Services\RealtimeSessions::class)->enabled('messaging'))
             app(\App\Modules\Realtime\Services\RealtimeSessions::class)->signalUsers('messaging',$this->consentRefreshUsers($circle,$subject),['kind'=>'clear']);
-        return ['circle_id'=>$circle,'enabled'=>true];
+        abort_unless($this->access->circleSenderAllowed($circle,$subject),403,'Circle messaging consent could not be verified.');
+        return $this->consent($circle,$subject);
         },3);
     }
 

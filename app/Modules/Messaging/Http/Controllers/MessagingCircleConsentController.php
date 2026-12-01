@@ -42,10 +42,11 @@ final class MessagingCircleConsentController extends Controller
         $data=$r->validate([
             'enabled'=>['required','boolean'],
             'confirm'=>['required_if:enabled,true','sometimes','boolean'],
+            'expected_global_eligibility'=>['sometimes','string',\Illuminate\Validation\Rule::in(['My Circle','Everyone'])],
         ]);
         abort_if($data['enabled']===true && ($data['confirm']??false)!==true,
             422,'Explicit Circle messaging consent is required.');
         return $this->result($this->conversations->updateConsent($circle,$user,
-            (bool)$data['enabled']));
+            (bool)$data['enabled'],$data['expected_global_eligibility']??null));
     }
 }
