@@ -92,6 +92,11 @@ final class SocialGraphController extends Controller
             'id' => $subject->id, 'display_name' => $subject->display_name,
             'username' => $subject->username,
             'relationship' => $social->relationship($viewer, $subject->id),
+            // Viewer-specific effective decisions, not raw private preferences.
+            'can_ping' => app(\App\Modules\Social\Services\SocialRelationPolicy::class)
+                ->canInteract($viewer, (string)$subject->id, 'ping'),
+            'can_message' => app(\App\Modules\Messaging\Services\MessagingAccessPolicy::class)
+                ->canDirect($viewer, (string)$subject->id),
         ]);
     }
 
