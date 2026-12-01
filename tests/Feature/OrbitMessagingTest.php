@@ -94,6 +94,53 @@ final class OrbitMessagingTest extends TestCase
             'envelopes'=>array_map(fn($d)=>$this->envelope($d),$devices),
         ];
     }
+    public function test_favorites_are_owner_scoped_persistent_and_never_grant_access(): void
+    {
+        [$a,$ta]=$this->person('Favorite A');
+        [$b,$tb]=$this->person('Favorite B');
+        [$other,$to]=$this->person('Favorite Other');
+        $this->friend($a,$b);
+        $this->withToken($ta)->putJson('/api/v1/me/favorites/person/'.$b->id,['favorite'=>true])
+            ->assertOk()->assertJsonPath('data.favorite',true);
+        $this->putJson('/api/v1/me/favorites/person/'.$b->id,['favorite'=>true])->assertOk();
+        $this->assertDatabaseCount('orbit_social_favorites',1);
+        $this->getJson('/api/v1/me/favorites')->assertOk()
+            ->assertJsonPath('data.items.0.target_id',$b->id);
+        $this->putJson('/api/v1/me/favorites/person/'.$other->id,['favorite'=>true])->assertNotFound();
+        $this->putJson('/api/v1/me/favorites/person/'.$a->id,['favorite'=>true])->assertNotFound();
+        $circle=$this->postJson('/api/v1/circles',['name'=>'Favorite Circle'])->assertCreated()->json('data.id');
+        foreach(['circle','group'] as $kind){
+            $this->putJson('/api/v1/me/favorites/'.$kind.'/'.$circle,['favorite'=>true])->assertOk();
+        }
+        $this->withToken($tb)->getJson('/api/v1/me/favorites')->assertOk()->assertJsonCount(0,'data.items');
+        $this->putJson('/api/v1/me/favorites/group/'.$circle,['favorite'=>true])->assertNotFound();
+        $this->withToken($ta)->putJson('/api/v1/me/favorites/circle/'.$circle,['favorite'=>false])->assertOk();
+        DB::table('blocks')->insert(['blocker_id'=>$b->id,'blocked_id'=>$a->id,'created_at'=>now()]);
+        $this->getJson('/api/v1/me/favorites')->assertOk()->assertJsonCount(1,'data.items')
+            ->assertJsonPath('data.items.0.kind','group');
+    }
+
+    public function test_circle_consent_status_reports_effective_privacy_and_rollout(): void
+    {
+        [$a,$token]=$this->person('Consent owner');
+        $this->privacy($a,'Nobody');
+        $circle=$this->withToken($token)->postJson('/api/v1/circles',['name'=>'Consent test'])
+            ->assertCreated()->json('data.id');
+        $path='/api/v1/me/messaging/circles/'.$circle.'/consent';
+        $this->getJson($path)->assertOk()->assertJsonPath('data.enabled',false)
+            ->assertJsonPath('data.global_eligibility','Nobody')->assertJsonPath('data.consent_available',true);
+        $this->putJson($path,['enabled'=>true,'confirm'=>true])->assertForbidden();
+        $this->privacy($a,'My Circle');
+        $this->putJson($path,['enabled'=>true,'confirm'=>false])->assertUnprocessable();
+        $this->putJson($path,['enabled'=>true,'confirm'=>true])->assertOk()->assertJsonPath('data.enabled',true);
+        $this->getJson($path)->assertOk()->assertJsonPath('data.enabled',true);
+        $this->privacy($a,'Nobody');
+        $this->getJson($path)->assertOk()->assertJsonPath('data.enabled',false)->assertJsonPath('data.requested',true);
+        config(['orbit_circle.consumer_enabled.message'=>false]);
+        $this->getJson($path)->assertOk()->assertJsonPath('data.consent_available',false);
+        $this->putJson($path,['enabled'=>true,'confirm'=>true])->assertStatus(503);
+    }
+
     private function setupDirect(): array
     {
         [$a,$ta,$da]=$this->person('A');
