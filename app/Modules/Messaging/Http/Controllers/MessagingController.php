@@ -51,6 +51,7 @@ final class MessagingController extends Controller
             'circle_enabled'=>$this->conversations->ready()
                 && config('orbit_circle.consumer_enabled.message')===true,
             'e2ee_client_verified'=>config('orbit_messaging.e2ee_client_verified')===true,
+            'online_encryption_enabled'=>MessagingReleaseGate::onlineEnabled(),
             'pilot_enabled'=>MessagingReleaseGate::pilotFor((string)$session->user_id),
             'approved_protocols'=>MessagingReleaseGate::protocols((string)$session->user_id),
             'key_signature_available'=>function_exists('sodium_crypto_sign_verify_detached')

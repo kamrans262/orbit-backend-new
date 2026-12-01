@@ -1,16 +1,21 @@
 <?php
 namespace App\Modules\Messaging\Services;
 
-/** Explicit QA activation, not an independent review or production approval. */
+/** Online activation is separate from independent certification. */
 final class MessagingReleaseGate
 {
     public static function certified(): bool
     {
         return config('orbit_messaging.e2ee_client_verified')===true;
     }
+    public static function onlineEnabled(): bool
+    {
+        return config('orbit_messaging.enabled')===true
+            && config('orbit_messaging.online_encryption_enabled')===true;
+    }
     public static function pilotMode(): bool
     {
-        return !self::certified() && config('orbit_messaging.pilot_enabled')===true;
+        return !self::certified() && !self::onlineEnabled() && config('orbit_messaging.pilot_enabled')===true;
     }
     public static function pilotFor(string $user): bool
     {
@@ -26,8 +31,9 @@ final class MessagingReleaseGate
     }
     public static function protocols(string $user): array
     {
-        return self::certified()?array_values((array)config('orbit_messaging.approved_protocols',[]))
-            :(self::pilotFor($user)?['orbit-m13-olm-megolm-v1']:[]);
+        if(config('orbit_messaging.enabled')!==true)return [];
+        if(self::certified())return array_values((array)config('orbit_messaging.approved_protocols',[]));
+        return self::onlineEnabled()||self::pilotFor($user)?['orbit-m13-olm-megolm-v1']:[];
     }
     public static function assertProtocol(string $user,string $protocol): void
     {

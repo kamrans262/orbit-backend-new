@@ -22,6 +22,7 @@ final class OrbitMessagingTest extends TestCase
         parent::setUp();
         config([
             'orbit_messaging.enabled'=>true,
+            'orbit_messaging.online_encryption_enabled'=>false,
             // Unit tests use opaque bytes solely to verify server mailbox ACL.
             // This is NOT a Signal or cryptographic protocol certification.
             'orbit_messaging.e2ee_client_verified'=>true,
@@ -202,6 +203,28 @@ final class OrbitMessagingTest extends TestCase
         $this->postJson($direct,$payload)->assertStatus(503);
         $this->postJson($group,$packet)->assertStatus(503);
         $this->assertDatabaseCount('messaging_messages',2);
+    }
+
+    public function test_default_online_activation_preserves_privacy_and_certification_status(): void
+    {
+        [$a,$ta,$da,$b,$tb,$db,$thread]=$this->setupDirect();
+        config(['orbit_messaging.e2ee_client_verified'=>false,
+            'orbit_messaging.online_encryption_enabled'=>true,
+            'orbit_messaging.pilot_enabled'=>false]);
+        $this->withToken($ta)->getJson('/api/v1/messaging/capabilities')
+            ->assertOk()->assertJsonPath('data.online_encryption_enabled',true)
+            ->assertJsonPath('data.e2ee_client_verified',false)
+            ->assertJsonPath('data.pilot_enabled',false)
+            ->assertJsonPath('data.approved_protocols.0','orbit-m13-olm-megolm-v1');
+        $path='/api/v1/conversations/'.$thread.'/envelopes';
+        $payload=array_merge($this->payload([$da,$db]),['protocol'=>'orbit-m13-olm-megolm-v1']);
+        $this->postJson($path,$payload)->assertCreated();
+        $this->withToken($tb)->getJson($path)->assertOk()->assertJsonCount(1,'data.items');
+        $this->privacy($b,'Nobody');
+        $this->withToken($ta)->postJson('/api/v1/conversations/direct',['recipient_id'=>$b->id])->assertNotFound();
+        $this->privacy($b,'Friends');
+        config(['orbit_messaging.online_encryption_enabled'=>false]);
+        $this->withToken($ta)->postJson($path,$payload)->assertStatus(503);
     }
 
     private function setupDirect(): array

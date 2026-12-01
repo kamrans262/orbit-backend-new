@@ -1,20 +1,18 @@
 <?php
 return [
-    // HTTPS ciphertext backend is enabled once migrated. Client E2EE must
-    // separately pass review before the app represents secure chat as ready.
+    // Online encrypted messaging is enabled by default at the owner's request.
+    // Independent certification is a separate status, not an activation flag.
     'enabled'=>(bool) env('ORBIT_MESSAGING_ENABLED',true),
     'https_enabled'=>true,
+    'online_encryption_enabled'=>(bool)env('ORBIT_MESSAGING_ONLINE_ENCRYPTION_ENABLED',true),
     'pilot_enabled'=>(bool)env('ORBIT_MESSAGING_PILOT_ENABLED',false),
     'pilot_user_ids'=>array_values(array_filter(array_map('trim',explode(',',(string)env('ORBIT_MESSAGING_PILOT_USER_IDS',''))))),
-    // Safety barrier: only a separately security-reviewed client release may
-    // enable encrypted sends. HTTPS mailbox availability is not E2EE proof.
-    // Default stays OFF until mobile source review, signed native library
-    // and two-device Olm/Megolm rotation tests pass. Never set for debugging.
+    // Independent review status and certified-only Relay gate. Do not claim
+    // certification merely because the owner enables online messaging.
     'e2ee_client_verified'=>(bool) env(
         'ORBIT_MESSAGING_E2EE_CLIENT_VERIFIED',false),
-    // Only the pinned audited vodozemac protocol can be advertised. The
-    // verified flag is necessary but not sufficient: the mobile app also
-    // has its compile-time source release certification barrier.
+    // Certified protocol list. The online candidate gate separately permits
+    // only the same pinned Olm/Megolm protocol.
     'approved_protocols'=>(bool)env('ORBIT_MESSAGING_E2EE_CLIENT_VERIFIED',false)
         ?['orbit-m13-olm-megolm-v1']:[],
     'realtime_enabled'=>false, // Hostinger Redis/WSS not provisioned

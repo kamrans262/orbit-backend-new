@@ -15,7 +15,7 @@
 <div class="kv"><small>HTTPS ciphertext API</small><strong>{{ $ready && $backendEnabled ? 'Available' : 'Unavailable' }}</strong></div>
 <div class="kv"><small>Circle messaging</small><strong>{{ $circleEnabled ? 'Consent-controlled' : 'Unavailable' }}</strong></div>
 <div class="kv"><small>Verified mobile encryption</small><strong>{{ $clientVerified ? 'Release approved' : 'Independent review pending' }}</strong></div>
-<div class="kv"><small>Encrypted send release</small><strong>{{ $clientVerified && count(config('orbit_messaging.approved_protocols', [])) > 0 ? 'Approved protocol only' : 'Safety hold' }}</strong></div>
+<div class="kv"><small>Encrypted send release</small><strong>{{ $clientVerified && count(config('orbit_messaging.approved_protocols', [])) > 0 ? 'Approved protocol only' : (config('orbit_messaging.online_encryption_enabled') && $backendEnabled ? 'Enabled — review pending' : 'Safety hold') }}</strong></div>
 <div class="kv"><small>Realtime / push</small><strong>{{ config('orbit_messaging.realtime_enabled') || config('orbit_messaging.push_enabled') ? 'Partially provisioned' : 'Unavailable; HTTPS fallback' }}</strong></div>
 <div class="kv"><small>Ciphertext retention</small><strong>{{ $retentionDays }} days</strong></div>
 <div class="kv"><small>Send limit</small><strong>{{ $sendLimit }} sends per minute per device</strong></div>
