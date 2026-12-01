@@ -102,9 +102,29 @@ final class SocialGraphController extends Controller
         ]);
     }
 
+    /** Only expose the current avatar when the viewer's trusted device already
+     * has an authorized M6 envelope. Friendship alone does not grant access.
+     */
+    private function friendAvatar(OrbitUser $subject, string $viewer, string $device): ?string
+    {
+        if (config('orbit_media.enabled') !== true || !$subject->avatar_media_id) return null;
+        $media=DB::table('media_objects')->where('id',$subject->avatar_media_id)
+            ->where('owner_user_id',$subject->id)->where('purpose','avatar')
+            ->where('kind','image')->first();
+        if (!$media || !app(\App\Modules\Media\Services\MediaPolicy::class)->canRead($media,$viewer)) return null;
+        $allowed=DB::table('media_device_key_envelopes as e')
+            ->join('media_audience_grants as g','g.id','=','e.grant_id')
+            ->where('e.media_id',$media->id)->where('g.media_id',$media->id)
+            ->where('g.recipient_user_id',$viewer)->where('e.recipient_device_id',$device)
+            ->where('e.variant','original')->whereNull('e.revoked_at')->whereNull('g.revoked_at')
+            ->where(fn($q)=>$q->whereNull('g.expires_at')->orWhere('g.expires_at','>',now()))
+            ->exists();
+        return $allowed?(string)$media->id:null;
+    }
+
     public function friends(Request $request, SocialGraphService $social): JsonResponse
     {
-        [$viewer] = $this->identity($request);
+        [$viewer,$device] = $this->identity($request);
         $page = DB::table('friendships')->where(function ($q) use ($viewer): void {
             $q->where('user_low_id', $viewer)->orWhere('user_high_id', $viewer);
         })->orderByDesc('created_at')
@@ -112,13 +132,14 @@ final class SocialGraphController extends Controller
         $ids = $page->getCollection()->map(fn ($r) =>
             $r->user_low_id === $viewer ? $r->user_high_id : $r->user_low_id)->all();
         $users = OrbitUser::query()->whereIn('id', $ids)->where('status', 'active')
-            ->whereNull('deletion_requested_at')->get(['id','username','display_name'])->keyBy('id');
+            ->whereNull('deletion_requested_at')->get(['id','username','display_name','avatar_media_id'])->keyBy('id');
         $result = [];
         foreach ($ids as $id) {
             if (!$users->has($id) || $social->isBlockedEitherWay($viewer, $id)) continue;
             $u = $users->get($id);
             $result[] = ['id' => $u->id, 'username' => $u->username,
                 'display_name' => $u->display_name, 'relationship' => 'friend',
+                'avatar_media_id' => $this->friendAvatar($u,(string)$viewer,(string)$device),
                 'presence' => app(\App\Modules\Presence\Services\PresenceAccessPolicy::class)
                     ->directSnapshot($viewer, (string)$u->id)];
         }
