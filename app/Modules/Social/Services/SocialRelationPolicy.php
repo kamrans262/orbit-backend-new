@@ -51,7 +51,11 @@ final class SocialRelationPolicy
 
         // "My Circle" and "Selected People" are deliberately unsupported
         // until M5 membership and per-person consent records exist.
-        return $audience === 'Friends'
+        if ($capability === 'presence' && ($privacy['ghost_mode_enabled'] ?? true) !== false) return false;
+        // Everyone is an opt-in for authenticated, active, nonblocked direct contact.
+        // Private activity/presence still require their existing scoped authorization.
+        if ($audience === 'Everyone' && in_array($capability, ['ping', 'message'], true)) return true;
+        return in_array($audience, ['Friends', 'Everyone'], true)
             && $this->graph->isFriend($viewer, $subject);
     }
 }

@@ -38,14 +38,14 @@ final class CheckInAccessPolicy
         $id = $scope['id'] ?? null;
         if ($type === 'only_me') return $id === null;
         if ($type === 'friends') {
-            return $id === null && ($this->privacy($creator)['activity_visibility'] ?? 'Nobody') === 'Friends';
+            return $id === null && in_array(($this->privacy($creator)['activity_visibility'] ?? 'Nobody'), ['Friends','Everyone'], true);
         }
         if ($type === 'selected_friend') {
             return is_string($id) && $this->social->canInteract($id, $creator, 'activity');
         }
         if ($type === 'circle') {
             return is_string($id) && config('orbit_circle.consumer_enabled.check_in') === true
-                && ($this->privacy($creator)['activity_visibility'] ?? 'Nobody') === 'My Circle'
+                && in_array(($this->privacy($creator)['activity_visibility'] ?? 'Nobody'), ['My Circle','Everyone'], true)
                 && $this->circles->isMember($id, $creator)
                 && (($grant = DB::table('circle_permissions')->where('circle_id', $id)
                     ->where('scope_key', 'user:'.$creator)->where('subject_user_id', $creator)

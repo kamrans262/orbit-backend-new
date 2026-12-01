@@ -106,7 +106,7 @@ final class PresenceService
         return ['circle_id'=>$circle,'requested'=>$enabled,
             'global_allows_presence'=>$enabled &&
                 !$this->policy->globalPrivacy($user)['ghost_mode_enabled'] &&
-                $this->policy->globalPrivacy($user)['presence_visibility']==='My Circle',
+                in_array($this->policy->globalPrivacy($user)['presence_visibility'], ['My Circle','Everyone'], true),
             'expires_at'=>$until?->toIso8601String()];
     }
 

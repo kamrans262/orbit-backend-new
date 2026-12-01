@@ -40,7 +40,7 @@ final class CheckInCircleConsentController extends Controller
         $raw=DB::table('orbit_user_preferences')->where('user_id',$user)->value('privacy');
         $privacy=$raw ? json_decode((string)$raw,true) : null;
         $active=$row && $this->consent->consentCurrentlyValid($row,'check_in')
-            && is_array($privacy) && ($privacy['activity_visibility']??'Nobody')==='My Circle'
+            && is_array($privacy) && in_array(($privacy['activity_visibility']??'Nobody'), ['My Circle','Everyone'], true)
             && config('orbit_check_in.enabled')===true
             && config('orbit_circle.consumer_enabled.check_in')===true;
         return response()->json(['data'=>[
@@ -70,7 +70,7 @@ final class CheckInCircleConsentController extends Controller
             503,'Circle Check-In is not enabled.');
         $raw=DB::table('orbit_user_preferences')->where('user_id',$user)->value('privacy');
         $privacy=$raw?json_decode((string)$raw,true):null;
-        abort_unless(is_array($privacy) && ($privacy['activity_visibility']??'Nobody')==='My Circle',
+        abort_unless(is_array($privacy) && in_array(($privacy['activity_visibility']??'Nobody'), ['My Circle','Everyone'], true),
             422,'Allow Circle activity in Privacy Settings first.');
         DB::table('circle_permissions')->updateOrInsert([
             'circle_id'=>$circle,'scope_key'=>'user:'.$user,'permission_key'=>'check_in',

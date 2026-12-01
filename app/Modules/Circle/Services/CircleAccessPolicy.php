@@ -74,7 +74,10 @@ final class CircleAccessPolicy
             'ping'=>'ping_eligibility',
             'message'=>'message_eligibility',
         ];
-        if(($privacy[$audiences[$capability]]??'Nobody')!=='My Circle') return false;
+        $audience = $privacy[$audiences[$capability]] ?? 'Nobody';
+        if ($audience !== 'My Circle' && !($audience === 'Everyone' &&
+            in_array($capability, ['presence','check_in','plans','status','ping','message'], true))) return false;
+        if ($capability === 'presence' && ($privacy['ghost_mode_enabled'] ?? true) !== false) return false;
         if($capability==='location') {
             if(($privacy['ghost_mode_enabled']??true)!==false ||
                 ($privacy['location_sharing_enabled']??false)!==true ||

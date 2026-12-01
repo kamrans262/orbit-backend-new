@@ -40,7 +40,7 @@ final class PresenceTypingService
         abort_unless($this->policy->member($circle,$user),404);
         $privacy=$this->policy->globalPrivacy($user);
         abort_unless(!$privacy['ghost_mode_enabled']
-            && $privacy['presence_visibility']==='My Circle',403);
+            && in_array($privacy['presence_visibility'], ['My Circle','Everyone'], true),403);
         $row=DB::table('circle_permissions')->where('circle_id',$circle)
             ->where('scope_key','user:'.$user)->where('subject_user_id',$user)
             ->where('permission_key','message')->first();

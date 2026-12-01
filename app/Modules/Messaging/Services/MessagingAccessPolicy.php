@@ -45,7 +45,7 @@ final class MessagingAccessPolicy
         if(!$member || $member->role === 'restricted') return false;
         $raw=DB::table('orbit_user_preferences')->where('user_id',$sender)->value('privacy');
         $privacy=$raw ? json_decode((string)$raw,true) : null;
-        if(!is_array($privacy) || ($privacy['message_eligibility'] ?? 'Nobody') !== 'My Circle') return false;
+        if(!is_array($privacy) || !in_array(($privacy['message_eligibility'] ?? 'Nobody'), ['My Circle','Everyone'], true)) return false;
         $grant=DB::table('circle_permissions')->where('circle_id',$circle)
             ->where('subject_user_id',$sender)->where('scope_key','user:'.$sender)
             ->where('permission_key','message')->first();

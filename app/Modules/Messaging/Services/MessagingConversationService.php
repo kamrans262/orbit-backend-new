@@ -248,6 +248,6 @@ final class MessagingConversationService
                 ->isMember($circle,$subject))return false;
         $json=DB::table('orbit_user_preferences')->where('user_id',$subject)->value('privacy');
         $p=$json?json_decode((string)$json,true):null;
-        return is_array($p)&&($p['message_eligibility']??'Nobody')==='My Circle';
+        return is_array($p)&&in_array(($p['message_eligibility']??'Nobody'), ['My Circle','Everyone'], true);
     }
 }

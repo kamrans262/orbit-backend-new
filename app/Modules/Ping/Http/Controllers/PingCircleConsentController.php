@@ -42,7 +42,7 @@ final class PingCircleConsentController extends Controller
             ->where('user_id', $user)->value('privacy');
         $privacy = $raw ? json_decode((string) $raw, true) : null;
         $active = $record && $this->consent->consentCurrentlyValid($record, 'ping')
-            && is_array($privacy) && ($privacy['ping_eligibility'] ?? 'Nobody') === 'My Circle'
+            && is_array($privacy) && in_array(($privacy['ping_eligibility'] ?? 'Nobody'), ['My Circle','Everyone'], true)
             && config('orbit_ping.enabled') === true
             && config('orbit_circle.consumer_enabled.ping') === true;
         return response()->json(['data' => [
@@ -74,7 +74,7 @@ final class PingCircleConsentController extends Controller
             ->where('user_id', $user)->value('privacy');
         $privacy = $raw ? json_decode((string) $raw, true) : null;
         abort_unless(is_array($privacy) &&
-            ($privacy['ping_eligibility'] ?? 'Nobody') === 'My Circle',
+            in_array(($privacy['ping_eligibility'] ?? 'Nobody'), ['My Circle','Everyone'], true),
             422, 'Enable Pings for My Circle in Privacy Settings first.');
         DB::table('circle_permissions')->updateOrInsert([
             'circle_id' => $circle,

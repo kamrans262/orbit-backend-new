@@ -49,7 +49,39 @@ final class ProfileSettingsController extends Controller
                 ? $user->avatar_media_id : null;
         return $this->respond(['id' => $user->id, 'display_name' => $user->display_name,
             'username' => $user->username, 'bio' => $user->bio,
-            'avatar_media_id' => $avatar]);
+            'avatar_media_id' => $avatar, ...$this->profileCounts((string) $user->id)]);
+    }
+
+    /** Owner-only counts; never enumerate other users' private activity. */
+    private function profileCounts(string $owner): array
+    {
+        $circles = Schema::hasTable('circle_members') && Schema::hasTable('circles')
+            ? DB::table('circle_members as cm')->join('circles as c', 'c.id', '=', 'cm.circle_id')
+                ->where('cm.user_id', $owner)->whereNull('cm.removed_at')
+                ->whereNull('c.archived_at')
+                ->where(fn($q) => $q->whereNull('c.expires_at')->orWhere('c.expires_at', '>', now()))
+                ->whereNotExists(function ($q) use ($owner) {
+                    $q->selectRaw('1')->from('blocks as b')->where(fn($x) =>
+                        $x->where('b.blocker_id', $owner)->whereColumn('b.blocked_id', 'c.owner_id'))
+                        ->orWhere(fn($x) => $x->where('b.blocked_id', $owner)->whereColumn('b.blocker_id', 'c.owner_id'));
+                })->count() : 0;
+        $friends = Schema::hasTable('friendships')
+            ? DB::table('friendships as f')->join('orbit_users as u', function ($join) use ($owner) {
+                $join->on(function ($q) use ($owner) {
+                    $q->where('f.user_low_id', $owner)->on('u.id', '=', 'f.user_high_id');
+                })->orOn(function ($q) use ($owner) {
+                    $q->where('f.user_high_id', $owner)->on('u.id', '=', 'f.user_low_id');
+                });
+            })->where('u.status', 'active')->whereNull('u.deletion_requested_at')
+                ->whereNotExists(function ($q) use ($owner) {
+                    $q->selectRaw('1')->from('blocks as b')->where(fn($x) =>
+                        $x->where('b.blocker_id', $owner)->whereColumn('b.blocked_id', 'u.id'))
+                        ->orWhere(fn($x) => $x->where('b.blocked_id', $owner)->whereColumn('b.blocker_id', 'u.id'));
+                })->count() : 0;
+        $moments = Schema::hasTable('moments')
+            ? DB::table('moments')->where('creator_id', $owner)->where('state', 'published')
+                ->whereNull('deleted_at')->where('view_expires_at', '>', now())->count() : 0;
+        return ['circle_count' => $circles, 'friend_count' => $friends, 'moment_count' => $moments];
     }
 
     public function update(Request $request, MediaReferenceService $references): JsonResponse
@@ -148,11 +180,11 @@ final class ProfileSettingsController extends Controller
             'location_activity' => ['sometimes', 'required', Rule::in(['Active', 'While moving', 'Off'])],
             'location_sharing_enabled' => ['sometimes', 'required', 'boolean'],
             'ghost_mode_enabled' => ['sometimes', 'required', 'boolean'],
-            'presence_visibility' => ['sometimes', 'required', Rule::in(['My Circle', 'Friends', 'Nobody'])],
-            'activity_visibility' => ['sometimes', 'required', Rule::in(['My Circle', 'Friends', 'Nobody'])],
-            'ping_eligibility' => ['sometimes', 'required', Rule::in(['My Circle', 'Friends', 'Nobody'])],
-            'message_eligibility' => ['sometimes', 'required', Rule::in(['My Circle', 'Friends', 'Nobody'])],
-            'moment_default_audience' => ['sometimes', 'required', Rule::in(['My Circle', 'Selected People', 'Nobody'])],
+            'presence_visibility' => ['sometimes', 'required', Rule::in(['Everyone', 'My Circle', 'Friends', 'Nobody'])],
+            'activity_visibility' => ['sometimes', 'required', Rule::in(['Everyone', 'My Circle', 'Friends', 'Nobody'])],
+            'ping_eligibility' => ['sometimes', 'required', Rule::in(['Everyone', 'My Circle', 'Friends', 'Nobody'])],
+            'message_eligibility' => ['sometimes', 'required', Rule::in(['Everyone', 'My Circle', 'Friends', 'Nobody'])],
+            'moment_default_audience' => ['sometimes', 'required', Rule::in(['All Friends', 'My Circle', 'Selected People', 'Nobody'])],
             'read_receipts_enabled' => ['sometimes', 'required', 'boolean'],
         ]);
         return DB::transaction(function()use($request,$changes):JsonResponse{

@@ -27,7 +27,7 @@ final class MomentAudienceService
         $global=is_array($prefs)?($prefs['moment_default_audience']??'Nobody'):'Nobody';
         if($kind==='selected_circles')abort_unless($global==='My Circle',403,'Circle Moment consent is not enabled.');
         if(in_array($kind,['accepted_friends','selected_friends'],true))
-            abort_unless($global==='Selected People',403,'Friend Moment audience is not enabled.');
+            abort_unless(in_array($global,['Selected People','All Friends'],true),403,'Friend Moment audience is not enabled.');
         $targets=array_values(array_unique($targets));
         abort_if(count($targets)>100,413);
         abort_if(in_array($kind,['only_me','accepted_friends'],true)&&count($targets)!==0,422,'Unexpected audience targets.');

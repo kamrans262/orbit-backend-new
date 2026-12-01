@@ -50,7 +50,7 @@ final class MomentPolicy
             ->get();
         foreach($records as $row) {
             if($requested!==null && $requested!==$row->context_id)continue;
-            if($row->context_id==='friends' && $global==='Selected People'
+            if($row->context_id==='friends' && in_array($global,['Selected People','All Friends'],true)
                 && in_array($row->audience_kind,['accepted_friends','selected_friends'],true)
                 && $this->social->isFriend($viewer,$moment->creator_id))return 'friends';
             if($global==='My Circle' && str_starts_with($row->context_id,'circle:') && $row->circle_id!==null

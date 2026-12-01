@@ -48,7 +48,7 @@ final class PresenceAccessPolicy
         if (!$this->enabled() || $viewer === $subject || !$this->userActive($viewer)
             || !$this->userActive($subject)) return false;
         $privacy = $this->globalPrivacy($subject);
-        if ($privacy['ghost_mode_enabled'] || $privacy['presence_visibility'] !== 'My Circle') return false;
+        if ($privacy['ghost_mode_enabled'] || !in_array($privacy['presence_visibility'], ['My Circle','Everyone'], true)) return false;
         // Existing M5 check enforces both memberships, block, roles, reviewed
         // consent, subject audience, and any grant expiry.
         return $this->circles->canAccessProtected($circle,$viewer,$subject,'presence');
