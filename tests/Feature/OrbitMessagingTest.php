@@ -164,6 +164,46 @@ final class OrbitMessagingTest extends TestCase
         $this->assertSame([],\App\Modules\Messaging\Services\MessagingReleaseGate::protocols($a->id));
     }
 
+    public function test_pilot_direct_and_circle_ciphertext_routes_stop_when_disabled(): void
+    {
+        [$a,$ta,$da,$b,$tb,$db,$thread]=$this->setupDirect();
+        config(['orbit_messaging.e2ee_client_verified'=>false,
+            'orbit_messaging.pilot_enabled'=>true,'orbit_messaging.pilot_user_ids'=>[$a->id,$b->id]]);
+        $protocol='orbit-m13-olm-megolm-v1';
+        $direct='/api/v1/conversations/'.$thread.'/envelopes';
+        $payload=array_merge($this->payload([$da,$db]),['protocol'=>$protocol]);
+        $this->withToken($ta)->postJson($direct,$payload)->assertCreated();
+        $this->withToken($tb)->getJson($direct)->assertOk()->assertJsonCount(1,'data.items');
+        $circle=(string)Str::uuid();
+        DB::table('circles')->insert([
+            'id'=>$circle,'owner_id'=>$a->id,'name'=>'Pilot Circle',
+            'revision'=>1,'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        foreach([$a,$b] as $member){
+            DB::table('circle_members')->insert([
+                'circle_id'=>$circle,'user_id'=>$member->id,'role'=>'member',
+                'joined_at'=>now(),'created_at'=>now(),'updated_at'=>now(),
+            ]);
+            $this->privacy($member,'Everyone');
+        }
+        foreach([$ta,$tb] as $token)$this->withToken($token)->putJson(
+            '/api/v1/me/messaging/circles/'.$circle.'/consent',['enabled'=>true,'confirm'=>true])->assertOk();
+        $info=$this->withToken($ta)->getJson('/api/v1/circles/'.$circle.'/messages/conversation')->assertOk()->json('data');
+        $group='/api/v1/circles/'.$circle.'/messages';
+        $keys='/api/v1/conversations/'.$info['id'].'/sender-keys';
+        $packet=array_merge($this->payload([$da,$db],$info['group_epoch']),['protocol'=>$protocol]);
+        $this->postJson($group,$packet)->assertConflict();
+        $this->postJson($keys,[
+            'client_id'=>(string)Str::uuid(),'protocol'=>$protocol,'group_epoch'=>$info['group_epoch'],
+            'envelopes'=>[$this->envelope($da),$this->envelope($db)],
+        ])->assertCreated();
+        $this->postJson($group,$packet)->assertCreated();
+        config(['orbit_messaging.pilot_enabled'=>false]);
+        $this->postJson($direct,$payload)->assertStatus(503);
+        $this->postJson($group,$packet)->assertStatus(503);
+        $this->assertDatabaseCount('messaging_messages',2);
+    }
+
     private function setupDirect(): array
     {
         [$a,$ta,$da]=$this->person('A');
