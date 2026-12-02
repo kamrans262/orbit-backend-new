@@ -222,6 +222,7 @@ final class PlanService
 
     public function discover(string $actor,int $limit): array
     {
+        if (!(bool) config('orbit_plans.public_discovery_enabled',true)) return [];
         $rows=DB::table('plans as p')->join('orbit_users as u','u.id','=','p.organizer_id')
             ->where('p.visibility','public')->where('p.status','scheduled')->where('p.starts_at','>',now())
             ->where('p.organizer_id','<>',$actor)->where('u.status','active')->whereNull('u.deletion_requested_at')
@@ -242,6 +243,7 @@ final class PlanService
 
     public function joinPublic(string $id,string $actor): array
     {
+        abort_unless((bool) config('orbit_plans.public_discovery_enabled',true),403,'Public Plan joining is paused.');
         return DB::transaction(function()use($id,$actor):array{
             $plan=DB::table('plans')->where('id',$id)->where('visibility','public')->lockForUpdate()->first();
             abort_unless($plan&&$plan->status==='scheduled'&&now()->lt($plan->starts_at)
