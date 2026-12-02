@@ -217,6 +217,7 @@ final class CircleService
                 abort_unless($member->removed_at===null,403,'An invitation is required to rejoin.');
                 return $this->detail($id,$user);
             }
+            abort_if(DB::table('circle_members')->where('circle_id',$id)->whereNull('removed_at')->count()>=100,409,'Circle is full.');
             DB::table('circle_members')->insert(['circle_id'=>$id,'user_id'=>$user,'role'=>'member',
                 'joined_at'=>now(),'created_at'=>now(),'updated_at'=>now()]);
             $this->change($id,'circle.joined');

@@ -121,9 +121,6 @@ final class MomentController extends Controller
             'context_id'=>$context,'published_at'=>$m->published_at,
             'rail_expires_at'=>$m->rail_expires_at,'view_expires_at'=>$m->view_expires_at,
             'audience_revision'=>(int)$m->audience_revision,'publish_version'=>(int)$m->publish_version,
-            'public_consent'=>['sometimes','boolean'],
-            'public_keys'=>['sometimes','array','size:2'],
-            'public_keys.*'=>['array:owner,transfer,purpose,variant,length,key,prefix'],
             'caption_ciphertext'=>$m->caption_ciphertext,'caption_key_version'=>$m->caption_key_version];
     }
     private function pairsWrite(string $moment,array $pairs,string $kind,array $targets,int $version):void
@@ -150,6 +147,9 @@ final class MomentController extends Controller
             'client_id'=>['required','uuid'],'media_id'=>['required','uuid'],
             'audience_kind'=>['required','in:only_me,accepted_friends,selected_friends,selected_circles,everyone'],
             'target_ids'=>['present','array','max:100'],'target_ids.*'=>['uuid','distinct'],
+            'public_consent'=>['sometimes','boolean'],
+            'public_keys'=>['sometimes','array','size:2'],
+            'public_keys.*'=>['array:owner,transfer,purpose,variant,length,key,prefix'],
             'caption_ciphertext'=>['nullable','string','max:8192'],
             'caption_key_version'=>['nullable','string','max:40'],
             'location_consent'=>['sometimes','boolean'],

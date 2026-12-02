@@ -45,7 +45,7 @@ final class PublicMomentKeys
             ->first(['m.creator_id','k.material']);
         if(!$row)return null;
         $users=DB::table('orbit_users')->whereIn('id',array_unique([$viewer,$row->creator_id]))->where('status','active')->whereNull('deletion_requested_at')->count();
-        if($users!==($viewer===$row->creator_id?1:2)||app(SocialGraphService::class)->isBlockedEitherWay($viewer,$row->creator_id))return null;
+        if($users!==($viewer===$row->creator_id?1:2)||($viewer!==$row->creator_id&&app(SocialGraphService::class)->isBlockedEitherWay($viewer,$row->creator_id)))return null;
         return $row;
     }
 

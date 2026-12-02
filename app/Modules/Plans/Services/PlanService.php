@@ -247,6 +247,7 @@ final class PlanService
             abort_unless($plan&&$plan->status==='scheduled'&&now()->lt($plan->starts_at)
                 &&$this->policy->allowedParticipant($plan,$actor,[]),404,'Plan unavailable.');
             $existing=DB::table('plan_invitees')->where('plan_id',$id)->where('user_id',$actor)->lockForUpdate()->first();
+            if($existing&&$existing->state==='left')abort(409,'A new invitation is required to rejoin.');
             if(!$existing){
                 abort_if(DB::table('plan_invitees')->where('plan_id',$id)->whereIn('state',['invited','joined'])->count()>=100,409,'Plan is full.');
                 DB::table('plan_invitees')->insert(['id'=>(string)Str::uuid(),'plan_id'=>$id,'user_id'=>$actor,
