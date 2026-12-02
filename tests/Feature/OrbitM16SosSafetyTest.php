@@ -127,7 +127,7 @@ final class OrbitM16SosSafetyTest extends TestCase
         $incident=$this->withToken($token)->postJson('/api/v1/sos/incidents',$this->payload())
             ->assertCreated()->json('data.id');
         $projector=app(\App\Modules\Notifications\Services\NotificationProjector::class);
-        $this->assertSame(1,$projector->run(20)['sos']);
+        $this->assertSame(2,$projector->run(20)['sos']);
         $this->assertSame(0,$projector->run(20)['sos']);
         $notice=$this->withToken($contactToken)->getJson('/api/v1/me/notifications?category=sos')
             ->assertOk()->assertJsonCount(1,'data.items')
@@ -141,6 +141,31 @@ final class OrbitM16SosSafetyTest extends TestCase
         $this->assertFalse(app(\App\Modules\Notifications\Services\NotificationPolicy::class)->pushAllowed($row,$contact->id));
         DB::table('blocks')->insert(['blocker_id'=>$contact->id,'blocked_id'=>$owner->id,'created_at'=>now()]);
         $this->getJson('/api/v1/me/notifications?category=sos')->assertOk()->assertJsonCount(0,'data.items');
+    }
+
+    public function test_one_contact_acceptance_is_mutual_and_notifies_both_sides(): void
+    {
+        [$a,$da,$ta]=$this->principal();
+        [$b,$db,$tb]=$this->principal();
+        $this->friend($a->id,$b->id);
+        config(['orbit_notifications.enabled'=>true]);
+        $this->withToken($ta)->postJson('/api/v1/sos/trusted-contacts',['recipient_user_id'=>$b->id])->assertOk();
+        $contact=DB::table('sos_trusted_contacts')->where('owner_id',$a->id)->value('id');
+        $projector=app(\App\Modules\Notifications\Services\NotificationProjector::class);
+        $projector->run(20);
+        $this->withToken($tb)->getJson('/api/v1/me/notifications?category=sos')
+            ->assertOk()->assertJsonPath('data.items.0.type','sos.contact_requested');
+        $this->postJson('/api/v1/sos/trusted-contacts/'.$contact.'/decision',['state'=>'accepted'])->assertOk();
+        $projector->run(20);
+        $this->withToken($ta)->getJson('/api/v1/me/notifications?category=sos')
+            ->assertOk()->assertJsonPath('data.items.0.type','sos.contact_accepted');
+        $this->withToken($tb)->postJson('/api/v1/sos/trusted-contacts',['recipient_user_id'=>$a->id])->assertOk();
+        $this->assertDatabaseCount('sos_trusted_contacts',1);
+        $incident=$this->postJson('/api/v1/sos/incidents',$this->payload())->assertCreated()->json('data.id');
+        $this->assertDatabaseHas('sos_recipients',['incident_id'=>$incident,'user_id'=>$a->id,'source'=>'trusted']);
+        $this->deleteJson('/api/v1/sos/trusted-contacts/'.$contact)->assertNoContent();
+        $this->assertDatabaseCount('sos_trusted_contacts',0);
+        $this->withToken($ta)->getJson('/api/v1/sos/incidents/'.$incident)->assertNotFound();
     }
 
     public function test_explicit_fresh_encrypted_location_and_immediate_revocation(): void
@@ -175,7 +200,7 @@ final class OrbitM16SosSafetyTest extends TestCase
             ->value('location_ciphertext'));
     }
 
-    public function test_circle_responders_and_trusted_escalation_remain_separate(): void
+    public function test_circle_and_trusted_responders_are_included_immediately(): void
     {
         [$owner,$d,$token]=$this->principal();
         [$circlePerson,$dc,$circleToken]=$this->principal();
@@ -198,13 +223,9 @@ final class OrbitM16SosSafetyTest extends TestCase
         $this->assertDatabaseHas('sos_recipients',[
             'incident_id'=>$incident->id,'user_id'=>$circlePerson->id,'source'=>'circle',
         ]);
-        $this->assertDatabaseMissing('sos_recipients',[
-            'incident_id'=>$incident->id,'user_id'=>$trusted->id,
-        ]);
-        DB::table('sos_incidents')->where('id',$incident->id)
-            ->update(['escalation_due_at'=>now()->subSecond()]);
+        $this->assertNull($incident->escalation_due_at);
         $stats=app(SosDeliveryWorker::class)->run(20);
-        $this->assertSame(1,$stats['escalated']);
+        $this->assertSame(0,$stats['escalated']);
         $this->assertFalse($stats['push_available']);
         $this->assertDatabaseHas('sos_recipients',[
             'incident_id'=>$incident->id,'user_id'=>$trusted->id,'source'=>'trusted',
