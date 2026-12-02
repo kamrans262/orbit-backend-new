@@ -2,6 +2,7 @@
 
 return [
     'enabled' => (bool) env('ORBIT_PLANS_ENABLED', true),
+    'public_discovery_enabled' => (bool) env('ORBIT_PUBLIC_PLANS_DISCOVERY_ENABLED', true),
     'max_invitees' => 100,
     'max_circles' => 5,
     'page_limit' => 30,
