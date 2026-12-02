@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Modules\Circle\Services\CircleConsentPolicy;
+use App\Modules\Circle\Services\CircleAccessPolicy;
 use Tests\TestCase;
 
 /**
@@ -68,8 +69,22 @@ final class OrbitM5ConsentDurationContractTest extends TestCase
             $this->grant('persistent', null), 'unsupported'));
         $this->assertTrue($policy->consentCurrentlyValid(
             $this->grant('persistent', null), 'moments'));
-        // This pure result is NOT a live grant. CircleAccessPolicy and the
-        // downstream service gate independently deny unimplemented consumers.
-        $this->assertFalse(config('orbit_circle.consumer_enabled.moments', false));
+        // A valid stored grant is not a live grant. Test the disabled gate
+        // explicitly rather than assuming the implemented Moments consumer
+        // is disabled in every environment.
+        config(['orbit_circle.consumer_enabled.moments' => false]);
+        $this->assertTrue($policy->consentCurrentlyValid(
+            $this->grant('persistent', null), 'moments'));
+        $this->assertFalse(app(CircleAccessPolicy::class)->canAccessProtected(
+            'circle', 'viewer', 'subject', 'moments'));
+
+        // Enabling the consumer cannot turn invalid consent into valid consent.
+        config(['orbit_circle.consumer_enabled.moments' => true]);
+        $this->assertFalse($policy->consentCurrentlyValid(
+            $this->grant('persistent', null, ['reviewed' => false]), 'moments'));
+        $this->assertFalse($policy->consentCurrentlyValid(
+            $this->grant('persistent', null, ['audience' => 'public']), 'moments'));
+        $this->assertFalse($policy->consentCurrentlyValid(
+            $this->grant('until_expiry', now()->subSecond()), 'moments'));
     }
 }
