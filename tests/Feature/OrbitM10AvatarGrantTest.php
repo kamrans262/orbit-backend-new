@@ -38,7 +38,6 @@ final class OrbitM10AvatarGrantTest extends TestCase
         DB::table('media_objects')->insert(['id'=>$media,'owner_user_id'=>$alice->id,'purpose'=>'avatar',
             'kind'=>'image','declared_mime'=>'image/jpeg','cipher_suite'=>'aes256gcm-v1','object_key'=>'avatar-test/'.Str::uuid(),
             'state'=>'ready','created_at'=>now(),'updated_at'=>now()]);
-        DB::table('orbit_users')->where('id',$alice->id)->update(['avatar_media_id'=>$media]);
         $envelope=fn($device)=>['device_id'=>$device,'variant'=>'original','key_version'=>'v1',
             'algorithm'=>'x25519-hkdfsha256-aes256gcm-v1','wrapped_key_ciphertext'=>str_repeat('W',80)];
         $this->withToken($ownerToken)->withHeader('Idempotency-Key',(string)Str::uuid())
@@ -47,11 +46,16 @@ final class OrbitM10AvatarGrantTest extends TestCase
         $this->withToken($friendToken)->getJson('/api/v1/people/'.$alice->id.'/preview')->assertOk()
             ->assertJsonPath('data.avatar_media_id',null);
         $this->withToken($outsiderToken)->getJson('/api/v1/media/'.$media.'/avatar-recipients')->assertNotFound();
-        $this->withToken($ownerToken)->getJson('/api/v1/media/'.$media.'/avatar-recipients')->assertOk()
+        $this->withToken($ownerToken)->getJson('/api/v1/media/'.$media.'/avatar-recipients')->assertNotFound();
+        $this->withToken($outsiderToken)->getJson('/api/v1/media/'.$media.'/avatar-recipients?for_upload=1')->assertNotFound();
+        $this->withToken($ownerToken)->getJson('/api/v1/media/'.$media.'/avatar-recipients?for_upload=1')->assertOk()
             ->assertJsonCount(1,'data.devices')->assertJsonPath('data.devices.0.device_id',$bobDevice->id);
         $this->withToken($ownerToken)->withHeader('Idempotency-Key',(string)Str::uuid())
             ->postJson('/api/v1/media/'.$media.'/grants',['audience_kind'=>'selected_friends','target_ids'=>[$bob->id],
                 'key_envelopes'=>[$envelope($bobDevice->id)]])->assertCreated();
+        $this->withToken($ownerToken)->getJson('/api/v1/media/'.$media.'/avatar-recipients?for_upload=1')->assertOk()->assertJsonCount(0,'data.devices');
+        $this->withToken($friendToken)->getJson('/api/v1/people/'.$alice->id.'/preview')->assertOk()->assertJsonPath('data.avatar_media_id',null);
+        DB::table('orbit_users')->where('id',$alice->id)->update(['avatar_media_id'=>$media]);
         $this->withToken($ownerToken)->getJson('/api/v1/media/'.$media.'/avatar-recipients')->assertOk()->assertJsonCount(0,'data.devices');
         $this->withToken($friendToken)->getJson('/api/v1/people/'.$alice->id.'/preview')->assertOk()
             ->assertJsonPath('data.avatar_media_id',$media);

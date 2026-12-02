@@ -32,9 +32,26 @@ final class ProfileAvatarAccess
 
     /** Only the owner can request missing key envelopes for the current photo.
      * Existing location-specific grants remain distinct from social grants. */
-    public function missing(string $media,string $owner,string $device): array
+    public function missing(string $media,string $owner,string $device,bool $forUpload=false): array
     {
-        abort_unless($this->reference($owner,$owner,$device)===$media,404,'Current avatar unavailable.');
+        if($forUpload){
+            // Before profile publication, permit only a newly uploaded, owner-owned
+            // avatar with an active owner envelope on the authenticated device.
+            $m=DB::table('media_objects')->where('id',$media)->where('owner_user_id',$owner)
+                ->where('purpose','avatar')->where('kind','image')->where('created_at','>=',now()->subHour())->first();
+            abort_unless($m && app(MediaPolicy::class)->canRead($m,$owner),404,'Avatar unavailable.');
+            $authorized=DB::table('media_device_key_envelopes as e')->join('media_audience_grants as g','g.id','=','e.grant_id')
+                ->join('devices as d','d.id','=','e.recipient_device_id')
+                ->where('e.media_id',$media)->where('g.media_id',$media)->where('g.issuer_user_id',$owner)
+                ->where('g.recipient_user_id',$owner)->where('g.audience_kind','only_me')
+                ->where('d.id',$device)->where('d.user_id',$owner)->where('d.trust_state','trusted')
+                ->whereNotNull('d.approved_at')->whereNull('d.revoked_at')
+                ->where('e.variant','original')->whereNull('e.revoked_at')->whereNull('g.revoked_at')
+                ->where(fn($q)=>$q->whereNull('g.expires_at')->orWhere('g.expires_at','>',now()))->exists();
+            abort_unless($authorized,404,'Avatar unavailable.');
+        }else{
+            abort_unless($this->reference($owner,$owner,$device)===$media,404,'Current avatar unavailable.');
+        }
         $friends=DB::table('friendships')->where(fn($q)=>$q->where('user_low_id',$owner)->orWhere('user_high_id',$owner))->get();
         $eligible=[$owner];
         $policy=app(MediaPolicy::class);

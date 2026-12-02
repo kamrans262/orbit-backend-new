@@ -660,7 +660,8 @@ final class MediaController extends Controller
     public function avatarRecipients(Request $r,string $media): JsonResponse
     {
         [$owner,$device]=$this->actor($r);
-        return $this->response(app(\App\Modules\Media\Services\ProfileAvatarAccess::class)->missing($media,$owner,$device));
+        $input=$r->validate(['for_upload'=>['sometimes','boolean']]);
+        return $this->response(app(\App\Modules\Media\Services\ProfileAvatarAccess::class)->missing($media,$owner,$device,(bool)($input['for_upload']??false)));
     }
 
     public function grant(Request $r,string $media,MediaPolicy $policy,SocialGraphService $social,
