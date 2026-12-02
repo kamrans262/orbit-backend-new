@@ -117,6 +117,32 @@ final class OrbitM16SosSafetyTest extends TestCase
         ])->assertOk()->assertJsonPath('data.location_sharing_active',false);
     }
 
+    public function test_sos_appears_once_in_unified_inbox_only_for_eligible_responder(): void
+    {
+        [$owner,$d,$token]=$this->principal();
+        [$contact,$dc,$contactToken]=$this->principal();
+        [$outsider,$do,$outsiderToken]=$this->principal();
+        config(['orbit_notifications.enabled'=>true]);
+        $this->trusted($owner->id,$contact->id,$token,$contactToken);
+        $incident=$this->withToken($token)->postJson('/api/v1/sos/incidents',$this->payload())
+            ->assertCreated()->json('data.id');
+        $projector=app(\App\Modules\Notifications\Services\NotificationProjector::class);
+        $this->assertSame(1,$projector->run(20)['sos']);
+        $this->assertSame(0,$projector->run(20)['sos']);
+        $notice=$this->withToken($contactToken)->getJson('/api/v1/me/notifications?category=sos')
+            ->assertOk()->assertJsonCount(1,'data.items')
+            ->assertJsonPath('data.items.0.target.opaque_id',$incident)->json('data.items.0.id');
+        $this->withToken($outsiderToken)->getJson('/api/v1/me/notifications?category=sos')
+            ->assertOk()->assertJsonCount(0,'data.items');
+        $this->postJson('/api/v1/me/notifications/'.$notice.'/read')->assertNotFound();
+        $this->withToken($contactToken)->postJson('/api/v1/me/notifications/'.$notice.'/read')->assertNoContent();
+        $this->assertDatabaseHas('sos_recipients',['incident_id'=>$incident,'user_id'=>$contact->id,'state'=>'pending']);
+        $row=DB::table('notification_inbox')->where('id',$notice)->first();
+        $this->assertFalse(app(\App\Modules\Notifications\Services\NotificationPolicy::class)->pushAllowed($row,$contact->id));
+        DB::table('blocks')->insert(['blocker_id'=>$contact->id,'blocked_id'=>$owner->id,'created_at'=>now()]);
+        $this->getJson('/api/v1/me/notifications?category=sos')->assertOk()->assertJsonCount(0,'data.items');
+    }
+
     public function test_explicit_fresh_encrypted_location_and_immediate_revocation(): void
     {
         [$owner,$d,$token]=$this->principal();
