@@ -104,10 +104,10 @@ final class MediaLifecycleWorker
     // Hashing is streamed by the private local adapter; no plaintext decoding.
     private function interactiveMediaLimit(object $upload,object $media): int
     {
-        $limit=(int)config('orbit_media.limits.'.$media->kind,0)+262144;
-        // Bound synchronous chat verification on shared hosting. Larger ciphertext
-        // remains on the existing worker path; it is never accepted unverified.
-        return $media->purpose==='message' ? min($limit,16*1024*1024+262144) : $limit;
+        // The Hostinger adapter hashes from disk without loading ciphertext into
+        // PHP memory. Chat and Moments share the existing per-kind admission
+        // limits; no separate five-minute wait for otherwise valid chat media.
+        return (int)config('orbit_media.limits.'.$media->kind,0)+262144;
     }
 
     public function verifySmallMoment(string $uploadId): ?string
