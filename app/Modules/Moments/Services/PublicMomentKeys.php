@@ -31,9 +31,17 @@ final class PublicMomentKeys
         }
     }
 
+    public static function enabled(): bool
+    {
+        return config('orbit_moments.public_enabled')===true
+            && (bool)config('orbit_moments.public_allow',true)
+            && config('orbit_moments.enabled')===true
+            && config('orbit_media.enabled')===true;
+    }
+
     public function record(string $media,string $viewer,string $variant='original'):?object
     {
-        if(config('orbit_moments.public_enabled')!==true||config('orbit_moments.enabled')!==true||config('orbit_media.enabled')!==true)return null;
+        if(!self::enabled())return null;
         $row=DB::table('public_moment_keys as k')->join('moments as m','m.id','=','k.moment_id')
             ->join('moment_media as mm','mm.moment_id','=','m.id')->join('media_objects as o','o.id','=','mm.media_id')
             ->where('mm.media_id',$media)->where('mm.role','primary')->where('k.variant',$variant)
