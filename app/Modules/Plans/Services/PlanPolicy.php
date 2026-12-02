@@ -84,6 +84,14 @@ final class PlanPolicy
         return false;
     }
 
+    public function allowedParticipant(object $plan,string $user,array $circles): bool
+    {
+        if(($plan->visibility??'private')==='public')return $plan->organizer_id!==$user
+            &&$this->active($user)&&$this->active($plan->organizer_id)
+            &&!$this->social->isBlockedEitherWay($plan->organizer_id,$user);
+        return $this->allowedInvitee($plan->organizer_id,$user,$circles);
+    }
+
     public function canViewRecord(object $plan,string $user): bool
     {
         if(!$this->active($user) || !$this->active((string)$plan->organizer_id))return false;
@@ -93,7 +101,7 @@ final class PlanPolicy
         if(!$invite)return false;
         $circles=DB::table('plan_circles')->where('plan_id',$plan->id)
             ->pluck('circle_id')->all();
-        return $this->allowedInvitee((string)$plan->organizer_id,$user,$circles);
+        return $this->allowedParticipant($plan,$user,$circles);
     }
 
     public function canView(string $planId,string $user): bool

@@ -70,7 +70,7 @@ final class CircleService
     {
         return [
             'id'=>$row->id,'name'=>$row->name,'icon_key'=>$row->icon_key,
-            'color_value'=>$row->color_value,'owner_id'=>$row->owner_id,
+            'color_value'=>$row->color_value,'owner_id'=>$row->owner_id,'visibility'=>$row->visibility??'private',
             'revision'=>(int) $row->revision,
             'expires_at'=>$row->expires_at,
             'lifecycle_state'=>$this->temporary->state($row),
@@ -138,7 +138,10 @@ final class CircleService
                 && config('orbit_circle.temporary_circles_enabled') !== true) {
                 abort(404, 'Temporary Circles unavailable.');
             }
+            $visibility=$data['visibility']??'private';
+            abort_unless(in_array($visibility,['private','public'],true),422);
             $payloadHash = hash('sha256', json_encode([
+                ...($visibility==='public'?['visibility'=>'public']:[]),
                 'name'=>trim($data['name']),
                 'icon_key'=>$data['icon_key'] ?? null,
                 'color_value'=>$data['color_value'] ?? null,
@@ -157,7 +160,7 @@ final class CircleService
             $id = (string) Str::uuid7();
             $now = now();
             DB::table('circles')->insert([
-                'id'=>$id,'owner_id'=>$user,'name'=>trim($data['name']),
+                'id'=>$id,'owner_id'=>$user,'name'=>trim($data['name']),'visibility'=>$visibility,
                 'icon_key'=>$data['icon_key'] ?? null,
                 'color_value'=>$data['color_value'] ?? null,
                 'expires_at'=>isset($data['expires_at'])
@@ -177,6 +180,48 @@ final class CircleService
             app(CircleFirebaseBridge::class)->afterCommit($id);
             return $this->detail($id,$user);
         }, 3);
+    }
+
+    public function discover(string $user,int $page): array
+    {
+        abort_unless($this->active($user),403);
+        $rows=DB::table('circles as c')->join('orbit_users as u','u.id','=','c.owner_id')
+            ->where('c.visibility','public')->whereNull('c.archived_at')
+            ->where(fn($q)=>$q->whereNull('c.expires_at')->orWhere('c.expires_at','>',now()))
+            ->where('u.status','active')->whereNull('u.deletion_requested_at')
+            ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('circle_members as m')
+                ->whereColumn('m.circle_id','c.id')->where('m.user_id',$user))
+            ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('blocks as b')->where(fn($x)=>$x
+                ->where(fn($y)=>$y->where('b.blocker_id',$user)->whereColumn('b.blocked_id','c.owner_id'))
+                ->orWhere(fn($y)=>$y->where('b.blocked_id',$user)->whereColumn('b.blocker_id','c.owner_id'))))
+            ->orderByDesc('c.created_at')->orderByDesc('c.id')->paginate(20,['c.*'],'page',$page);
+        $items=[];
+        foreach($rows as $row)$items[]=[
+            'id'=>$row->id,'name'=>$row->name,'icon_key'=>$row->icon_key,'color_value'=>$row->color_value,
+            'visibility'=>'public','role'=>'visitor','revision'=>(int)$row->revision,
+            'expires_at'=>$row->expires_at,'lifecycle_state'=>'active','member_count'=>$this->visibleMemberCount($row->id,$user),
+        ];
+        return ['items'=>$items,'page'=>$rows->currentPage(),'has_more'=>$rows->hasMorePages()];
+    }
+
+    public function joinPublic(string $id,string $user): array
+    {
+        return DB::transaction(function()use($id,$user):array{
+            $circle=DB::table('circles')->where('id',$id)->where('visibility','public')
+                ->whereNull('archived_at')->lockForUpdate()->first();
+            abort_unless($circle&&$this->active($user)&&$this->active($circle->owner_id)
+                &&!$this->social->isBlockedEitherWay($user,$circle->owner_id),404,'Circle unavailable.');
+            $this->temporary->assertWritable($circle);
+            $member=DB::table('circle_members')->where('circle_id',$id)->where('user_id',$user)->lockForUpdate()->first();
+            if($member){
+                abort_unless($member->removed_at===null,403,'An invitation is required to rejoin.');
+                return $this->detail($id,$user);
+            }
+            DB::table('circle_members')->insert(['circle_id'=>$id,'user_id'=>$user,'role'=>'member',
+                'joined_at'=>now(),'created_at'=>now(),'updated_at'=>now()]);
+            $this->change($id,'circle.joined');
+            return $this->detail($id,$user);
+        },3);
     }
 
     public function detail(string $id, string $user): array

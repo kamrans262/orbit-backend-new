@@ -143,6 +143,8 @@ Route::prefix('v1')->group(function (): void {
             ->whereUuid('contact')->middleware('throttle:orbit-route-20');
 
         // M15: private Plans under the existing M2 trusted-device boundary.
+        Route::get('/plans/discover',[PlanController::class,'discover'])->middleware('throttle:orbit-route-20');
+        Route::post('/plans/{plan}/join-public',[PlanController::class,'joinPublic'])->whereUuid('plan')->middleware('throttle:orbit-route-10');
         Route::get('/plans',[PlanController::class,'index'])->middleware('throttle:orbit-route-40');
         Route::post('/plans',[PlanController::class,'store'])->middleware('throttle:orbit-route-10');
         Route::get('/plans/{plan}',[PlanController::class,'show'])->whereUuid('plan')->middleware('throttle:orbit-route-60');
@@ -323,6 +325,8 @@ Route::prefix('v1')->group(function (): void {
         Route::get('/circles/features', [CircleController::class, 'features']);
         Route::post('/circles/realtime/bootstrap', [CircleController::class, 'realtimeBootstrap'])
             ->middleware('throttle:orbit-route-6');
+        Route::get('/circles/discover', [CircleController::class, 'discover'])->middleware('throttle:orbit-route-20');
+        Route::post('/circles/{circle}/join-public', [CircleController::class, 'joinPublic'])->whereUuid('circle')->middleware('throttle:orbit-route-10');
         Route::get('/circles', [CircleController::class, 'listing']);
         Route::post('/circles', [CircleController::class, 'create'])->middleware('throttle:orbit-route-10');
         Route::get('/circles/archived', [CircleController::class, 'archived']);

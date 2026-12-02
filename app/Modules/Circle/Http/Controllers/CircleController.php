@@ -79,6 +79,7 @@ final class CircleController extends Controller
     {
         $data = $r->validate([
             'name'=>['required','string','min:1','max:80'],
+            'visibility'=>['sometimes',Rule::in(['public','private'])],
             'icon_key'=>['sometimes','nullable','string','max:40','regex:/^[a-zA-Z0-9._-]+$/D'],
             'color_value'=>['sometimes','nullable','regex:/^#[0-9a-fA-F]{6}$/D'],
             'expires_at'=>['sometimes','nullable','date','after:now'],
@@ -93,6 +94,16 @@ final class CircleController extends Controller
             ]);
         }
         return $this->result($circles->create($this->viewer($r),$data,$key),201);
+    }
+    public function discover(Request $r,CircleService $circles): JsonResponse
+    {
+        $page=(int)($r->validate(['page'=>['sometimes','integer','between:1,100']])['page']??1);
+        return $this->result($circles->discover($this->viewer($r),$page));
+    }
+    public function joinPublic(Request $r,CircleService $circles,string $circle): JsonResponse
+    {
+        $r->validate(['confirmation'=>['required',Rule::in(['JOIN'])]]);
+        return $this->result($circles->joinPublic($circle,$this->viewer($r)));
     }
     public function detail(Request $r, CircleService $circles, string $circle): JsonResponse
     {

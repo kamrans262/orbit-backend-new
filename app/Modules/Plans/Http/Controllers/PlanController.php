@@ -58,9 +58,23 @@ final class PlanController extends Controller
         $actor=$this->policy->actor($r);
         $input=$r->validate(array_merge($this->planFields(),[
             'client_id'=>['required','uuid'],
+            'visibility'=>['sometimes',Rule::in(['public','private'])],
         ]));
         [$plan,$created]=$this->plans->create($actor,$input);
         return $this->json(['data'=>$plan],$created?201:200);
+    }
+
+    public function discover(Request $r): JsonResponse
+    {
+        $actor=$this->policy->actor($r);
+        $d=$r->validate(['limit'=>['sometimes','integer','between:1,30']]);
+        return $this->json(['data'=>$this->plans->discover($actor,(int)($d['limit']??20))]);
+    }
+    public function joinPublic(Request $r,string $plan): JsonResponse
+    {
+        $actor=$this->policy->actor($r);
+        $r->validate(['confirmation'=>['required',Rule::in(['JOIN'])]]);
+        return $this->json(['data'=>$this->plans->joinPublic($plan,$actor)]);
     }
 
     public function show(Request $r,string $plan): JsonResponse

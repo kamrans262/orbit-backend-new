@@ -124,7 +124,10 @@ final class PlanService
             ->where('client_id',$input['client_id'])->exists();
         abort_unless(($existing || Carbon::parse($starts)->isFuture())
             && ($ends===null || $ends>$starts),422,'Invalid plan schedule.');
+        $visibility=$input['visibility']??'private';
+        abort_unless(in_array($visibility,['public','private'],true),422);
         $normalized=[
+            ...($visibility==='public'?['visibility'=>'public']:[]),
             'title'=>trim($input['title']),
             'description'=>trim($input['description']??''),
             'starts_at'=>$starts,'ends_at'=>$ends,
@@ -146,7 +149,7 @@ final class PlanService
                 'place_label'=>$normalized['place_label']?:null,
                 'place_ref'=>$normalized['place_ref'],
                 'place_lat'=>$normalized['place_lat'],'place_lng'=>$normalized['place_lng'],
-                'status'=>'scheduled','revision'=>1,
+                'status'=>'scheduled','revision'=>1,'visibility'=>$normalized['visibility']??'private',
                 'created_at'=>now(),'updated_at'=>now(),
             ]);
             $plan=DB::table('plans')->where('organizer_id',$actor)
@@ -173,7 +176,7 @@ final class PlanService
             DB::table('plan_invitees')->where('plan_id',$plan->id)
                 ->where('user_id',$viewer)->value('state');
         $data=[
-            'id'=>$plan->id,'title'=>$plan->title,'description'=>$plan->description,
+            'id'=>$plan->id,'title'=>$plan->title,'description'=>$plan->description,'visibility'=>$plan->visibility??'private',
             'starts_at'=>Carbon::parse($plan->starts_at)->utc()->toIso8601String(),
             'ends_at'=>$plan->ends_at?Carbon::parse($plan->ends_at)->utc()->toIso8601String():null,
             'place'=>[
@@ -205,7 +208,7 @@ final class PlanService
             ->get(['u.id','u.display_name','i.state']);
         $out=[];
         foreach($rows as $row){
-            if(!$this->policy->allowedInvitee($plan->organizer_id,$row->id,$circles))
+            if(!$this->policy->allowedParticipant($plan,$row->id,$circles))
                 continue;
             if($viewer!==$plan->organizer_id){
                 if(!in_array($row->state,['invited','joined'],true)
@@ -215,6 +218,42 @@ final class PlanService
                 'state'=>$row->state];
         }
         return $out;
+    }
+
+    public function discover(string $actor,int $limit): array
+    {
+        $rows=DB::table('plans as p')->join('orbit_users as u','u.id','=','p.organizer_id')
+            ->where('p.visibility','public')->where('p.status','scheduled')->where('p.starts_at','>',now())
+            ->where('p.organizer_id','<>',$actor)->where('u.status','active')->whereNull('u.deletion_requested_at')
+            ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('plan_invitees as i')->whereColumn('i.plan_id','p.id')->where('i.user_id',$actor))
+            ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('blocks as b')->where(fn($x)=>$x
+                ->where(fn($y)=>$y->where('b.blocker_id',$actor)->whereColumn('b.blocked_id','p.organizer_id'))
+                ->orWhere(fn($y)=>$y->where('b.blocked_id',$actor)->whereColumn('b.blocker_id','p.organizer_id'))))
+            ->orderBy('p.starts_at')->orderBy('p.id')->limit($limit)->get(['p.*']);
+        return $rows->map(fn($p)=>[
+            'id'=>$p->id,'title'=>$p->title,'description'=>$p->description,
+            'starts_at'=>Carbon::parse($p->starts_at)->utc()->toIso8601String(),
+            'ends_at'=>$p->ends_at?Carbon::parse($p->ends_at)->utc()->toIso8601String():null,
+            'place'=>['label'=>$p->place_label],'status'=>$p->status,'revision'=>(int)$p->revision,
+            'visibility'=>'public','organizer'=>['id'=>$p->organizer_id,'display_name'=>'Orbit member'],
+            'my_rsvp'=>null,'can_edit'=>false,
+        ])->all();
+    }
+
+    public function joinPublic(string $id,string $actor): array
+    {
+        return DB::transaction(function()use($id,$actor):array{
+            $plan=DB::table('plans')->where('id',$id)->where('visibility','public')->lockForUpdate()->first();
+            abort_unless($plan&&$plan->status==='scheduled'&&now()->lt($plan->starts_at)
+                &&$this->policy->allowedParticipant($plan,$actor,[]),404,'Plan unavailable.');
+            $existing=DB::table('plan_invitees')->where('plan_id',$id)->where('user_id',$actor)->lockForUpdate()->first();
+            if(!$existing){
+                abort_if(DB::table('plan_invitees')->where('plan_id',$id)->whereIn('state',['invited','joined'])->count()>=100,409,'Plan is full.');
+                DB::table('plan_invitees')->insert(['id'=>(string)Str::uuid(),'plan_id'=>$id,'user_id'=>$actor,
+                    'state'=>'invited','created_at'=>now(),'updated_at'=>now()]);
+            }
+            return $this->respond($id,$actor,'joined');
+        },3);
     }
 
     public function listing(string $actor,string $tab,int $limit,?string $cursor): array
@@ -345,8 +384,7 @@ final class PlanService
             $invite=DB::table('plan_invitees')->where('plan_id',$id)
                 ->where('user_id',$actor)->lockForUpdate()->first();
             abort_unless($invite,404,'Invitation unavailable.');
-            abort_unless($this->policy->allowedInvitee(
-                $plan->organizer_id,$actor,$this->circleIds($id)),404,'Invitation unavailable.');
+            abort_unless($this->policy->allowedParticipant($plan,$actor,$this->circleIds($id)),404,'Invitation unavailable.');
             if($state==='left')abort_unless($invite->state==='joined',409,'Not joined.');
             elseif($state==='joined')abort_unless(in_array($invite->state,
                 ['invited','declined','joined'],true),409,'Cannot join this plan.');
