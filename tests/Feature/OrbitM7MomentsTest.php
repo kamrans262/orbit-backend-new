@@ -72,6 +72,48 @@ final class OrbitM7MomentsTest extends TestCase
         return $media;
     }
 
+    public function test_everyone_public_keys_require_consent_and_remain_scoped_to_live_public_media(): void
+    {
+        [$owner,$device,$token]=$this->principal();
+        $private=$this->readyPrivateMedia($owner,$device);
+        $media=$this->readyPrivateMedia($owner,$device);
+        $keys=[];
+        foreach(['original'=>106,'thumbnail'=>39] as $variant=>$length){
+            $keys[]=['owner'=>$owner->id,'transfer'=>(string)Str::uuid(),'purpose'=>'moment',
+                'variant'=>$variant,'length'=>$length,'key'=>base64_encode(random_bytes(32)),
+                'prefix'=>base64_encode(random_bytes(8))];
+        }
+        $body=['client_id'=>(string)Str::uuid(),'media_id'=>$media,'audience_kind'=>'everyone','target_ids'=>[]];
+        config(['orbit_moments.public_enabled'=>false]);
+        $this->withToken($token)->withHeader('Idempotency-Key',(string)Str::uuid())
+            ->postJson('/api/v1/moments',array_merge($body,['public_consent'=>true,'public_keys'=>$keys]))->assertForbidden();
+        config(['orbit_moments.public_enabled'=>true]);
+        $this->withToken($token)->withHeader('Idempotency-Key',(string)Str::uuid())
+            ->postJson('/api/v1/moments',$body)->assertUnprocessable();
+        $this->withToken($token)->withHeader('Idempotency-Key',(string)Str::uuid())
+            ->postJson('/api/v1/moments',array_merge($body,['public_consent'=>true,'public_keys'=>$keys,'location_consent'=>true]))->assertUnprocessable();
+        $moment=$this->withToken($token)->withHeader('Idempotency-Key',(string)Str::uuid())
+            ->postJson('/api/v1/moments',array_merge($body,['public_consent'=>true,'public_keys'=>$keys]))
+            ->assertCreated()->json('data.moment_id');
+        [$future,,$futureToken]=$this->principal();
+        $service=app(\App\Modules\Moments\Services\PublicMomentKeys::class);
+        $record=$service->record($media,$future->id);
+        $this->assertNotNull($record);
+        $this->assertSame($keys[0]['key'],$service->material($record)['key']);
+        $this->assertNotNull($service->record($media,$future->id,'thumbnail'));
+        $this->assertNull($service->record($private,$future->id));
+        $this->withToken($futureToken)->getJson('/api/v1/moments/'.$moment)->assertOk();
+        DB::table('blocks')->insert(['blocker_id'=>$owner->id,'blocked_id'=>$future->id,'reason_code'=>null,'created_at'=>now()]);
+        $this->assertNull($service->record($media,$future->id));
+        $this->withToken($futureToken)->getJson('/api/v1/moments/'.$moment)->assertNotFound();
+        DB::table('blocks')->where('blocker_id',$owner->id)->where('blocked_id',$future->id)->delete();
+        config(['orbit_moments.public_enabled'=>false]);
+        $this->assertNull($service->record($media,$future->id));
+        config(['orbit_moments.public_enabled'=>true]);
+        DB::table('moments')->where('id',$moment)->update(['view_expires_at'=>now()->subSecond()]);
+        $this->assertNull($service->record($media,$future->id));
+    }
+
     public function test_moderation_evidence_stays_off_until_approved_and_requires_explicit_consent():void
     {
         [$owner,$device,$token]=$this->principal();
