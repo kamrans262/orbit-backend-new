@@ -50,6 +50,13 @@ final class SocialGraphController extends Controller
             (int) ($data['page'] ?? 1), $social));
     }
 
+    public function suggestions(Request $request, SocialGraphService $social,
+        \App\Modules\Social\Services\SocialDiscoveryService $discovery): JsonResponse
+    {
+        [$viewer]=$this->identity($request);
+        return $this->send($discovery->suggestions($viewer,$social));
+    }
+
     /** Authenticated revision, to reject stale mobile relationship snapshots. */
     public function revision(Request $request, SocialGraphService $social): JsonResponse
     {

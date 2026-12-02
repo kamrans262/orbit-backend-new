@@ -59,6 +59,28 @@ final class SocialDiscoveryService
         return $settings['discoverable'];
     }
 
+    public function suggestions(string $viewer, SocialGraphService $graph): array
+    {
+        $users=DB::table('orbit_users as u')
+            ->join('social_discovery_settings as ds','ds.user_id','=','u.id')
+            ->where('u.status','active')->whereNull('u.deletion_requested_at')
+            ->where('u.id','!=',$viewer)->where('ds.discoverable',true)
+            ->where('ds.discoverable_by_name',true)->where('ds.allow_friend_requests',true)
+            ->whereNotExists(function($q)use($viewer){
+                $q->selectRaw('1')->from('blocks as b')->where(function($d)use($viewer){
+                    $d->where(fn($x)=>$x->where('b.blocker_id',$viewer)->whereColumn('b.blocked_id','u.id'))
+                      ->orWhere(fn($x)=>$x->where('b.blocked_id',$viewer)->whereColumn('b.blocker_id','u.id'));
+                });
+            })->orderBy('u.id')->limit(60)->get(['u.id','u.display_name','u.username']);
+        $items=[];
+        foreach($users as $u){
+            if($graph->relationship($viewer,$u->id)!=='none')continue;
+            $items[]=['id'=>$u->id,'display_name'=>$u->display_name,'username'=>$u->username,'relationship'=>'none'];
+            if(count($items)>=12)break;
+        }
+        return ['items'=>$items,'page'=>1,'has_more'=>false];
+    }
+
     public function find(string $viewer, string $query, int $page, SocialGraphService $graph): array
     {
         $page = max(1, min(20, $page));

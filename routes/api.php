@@ -406,6 +406,7 @@ Route::prefix('v1')->group(function (): void {
             ->whereUuid('moment')->whereUuid('comment')->middleware('throttle:orbit-route-8');
         // M4 social graph: trusted-device auth, per-IP throttles, per-account quotas,
         // server-side block checks and no-store responses.
+        Route::get('/people/suggestions', [SocialGraphController::class, 'suggestions'])->middleware('throttle:orbit-route-20');
         Route::get('/people/search', [SocialGraphController::class, 'search'])->middleware('throttle:orbit-route-30');
         Route::get('/me/social/revision', [SocialGraphController::class, 'revision'])->middleware('throttle:orbit-route-30');
         Route::get('/me/social/discovery', [SocialGraphController::class, 'discovery']);
