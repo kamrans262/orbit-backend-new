@@ -379,7 +379,7 @@ final class MediaController extends Controller
     {
         $u=$this->upload($r,$upload);
         if($u->state==='verifying'){
-            app(MediaLifecycleWorker::class)->verifySmallMoment($u->id);
+            app(MediaLifecycleWorker::class)->verifyInteractiveMedia($u->id);
             $u=$this->upload($r,$upload);
         }
         $parts=in_array($u->state,['initiated','uploading'],true)
@@ -473,7 +473,7 @@ final class MediaController extends Controller
                 hash_equals($u->complete_payload_hash,$digest) &&
                 hash_equals($u->complete_key_hash,$this->key($r)),409,'Finalize request conflicts.');
             if($u->state==='verifying'){
-                app(MediaLifecycleWorker::class)->verifySmallMoment($u->id);
+                app(MediaLifecycleWorker::class)->verifyInteractiveMedia($u->id);
                 $u=$this->upload($r,$upload);
             }
             return $this->response(['media_id'=>$u->media_id,'state'=>$u->state],202);
@@ -537,11 +537,11 @@ final class MediaController extends Controller
             && app(MediaLifecycleWorker::class)->verifySmallAvatar($u->id)) {
             return $this->response(['media_id'=>$u->media_id,'state'=>'ready']);
         }
-        // Interactive Moments (including thumbnails) use full synchronous
+        // Interactive Moments and bounded chat media use full synchronous
         // verification for bounded local ciphertext, never a client claim.
-        $momentState=app(MediaLifecycleWorker::class)->verifySmallMoment($u->id);
-        if($momentState==='ready')return $this->response(['media_id'=>$u->media_id,'state'=>'ready']);
-        if($momentState==='failed')return response()->json(['message'=>'Encrypted media checksum mismatch.'],422)->header('Cache-Control','private, no-store');
+        $interactiveState=app(MediaLifecycleWorker::class)->verifyInteractiveMedia($u->id);
+        if($interactiveState==='ready')return $this->response(['media_id'=>$u->media_id,'state'=>'ready']);
+        if($interactiveState==='failed')return response()->json(['message'=>'Encrypted media checksum mismatch.'],422)->header('Cache-Control','private, no-store');
         // Larger uploads still require the existing background worker.
         return $this->response(['media_id'=>$u->media_id,'state'=>'verifying'],202);
     }

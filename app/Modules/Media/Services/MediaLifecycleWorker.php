@@ -102,20 +102,28 @@ final class MediaLifecycleWorker
      */
     // Match the existing admission limits, including encrypted derivatives.
     // Hashing is streamed by the private local adapter; no plaintext decoding.
-    private function interactiveMomentLimit(object $upload,object $media): int
+    private function interactiveMediaLimit(object $upload,object $media): int
     {
-        return (int)config('orbit_media.limits.'.$media->kind,0)+262144;
+        $limit=(int)config('orbit_media.limits.'.$media->kind,0)+262144;
+        // Bound synchronous chat verification on shared hosting. Larger ciphertext
+        // remains on the existing worker path; it is never accepted unverified.
+        return $media->purpose==='message' ? min($limit,16*1024*1024+262144) : $limit;
     }
 
     public function verifySmallMoment(string $uploadId): ?string
+    {
+        return $this->verifyInteractiveMedia($uploadId);
+    }
+
+    public function verifyInteractiveMedia(string $uploadId): ?string
     {
         if(config('orbit_media.enabled')!==true || $this->store->mode()!=='local_chunked')return null;
         $candidate=DB::table('media_upload_sessions')->where('id',$uploadId)->first();
         if(!$candidate || $candidate->state!=='verifying'
             || (int)$candidate->actual_cipher_bytes<1)return null;
         $media=DB::table('media_objects')->where('id',$candidate->media_id)
-            ->where('purpose','moment')->whereNull('deleted_at')->first();
-        if(!$media||(int)$candidate->actual_cipher_bytes>$this->interactiveMomentLimit($candidate,$media))return null;
+            ->whereIn('purpose',['moment','message'])->whereNull('deleted_at')->first();
+        if(!$media||(int)$candidate->actual_cipher_bytes>$this->interactiveMediaLimit($candidate,$media))return null;
         try {
             return DB::transaction(function()use($uploadId):?string{
                 $u=DB::table('media_upload_sessions')->where('id',$uploadId)->lockForUpdate()->first();
@@ -125,8 +133,8 @@ final class MediaLifecycleWorker
                     || !is_string($u->final_cipher_sha256)
                     || !preg_match('/^[0-9a-f]{64}$/D',$u->final_cipher_sha256))return null;
                 $m=DB::table('media_objects')->where('id',$u->media_id)
-                    ->where('purpose','moment')->whereNull('deleted_at')->lockForUpdate()->first();
-                if(!$m||(int)$u->actual_cipher_bytes>$this->interactiveMomentLimit($u,$m))return null;
+                    ->whereIn('purpose',['moment','message'])->whereNull('deleted_at')->lockForUpdate()->first();
+                if(!$m||(int)$u->actual_cipher_bytes>$this->interactiveMediaLimit($u,$m))return null;
                 $variant=$u->variant_id?DB::table('media_variants')->where('id',$u->variant_id)
                     ->where('media_id',$m->id)->lockForUpdate()->first():null;
                 if($u->variant_id && (!$variant || $variant->state!=='verifying' || $m->state!=='ready'))return null;
@@ -147,7 +155,9 @@ final class MediaLifecycleWorker
                 }else{
                     DB::table('media_objects')->where('id',$m->id)->update([
                         'state'=>'ready','ready_at'=>now(),
-                        'retention_deadline'=>now()->addDays((int)config('orbit_media.moments_purge_days')),
+                        'retention_deadline'=>$m->purpose==='message'
+                            ?now()->addDays(app(\App\Modules\Messaging\Services\MessagingAdminControls::class)->retentionDays())
+                            :now()->addDays((int)config('orbit_media.moments_purge_days')),
                         'updated_at'=>now(),
                     ]);
                 }
@@ -172,7 +182,7 @@ final class MediaLifecycleWorker
         $verify=DB::table('media_upload_sessions')
             ->where('state','verifying')->orderBy('updated_at')->orderBy('completed_at')->limit($limit)->get();
         foreach($verify as $u) {
-            $interactive=$this->verifySmallMoment($u->id);
+            $interactive=$this->verifyInteractiveMedia($u->id);
             if($interactive!==null){
                 if($interactive==='ready')$stats['verified']++;
                 elseif($interactive==='failed')$stats['rejected']++;
