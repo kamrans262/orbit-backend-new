@@ -36,6 +36,7 @@ final class OperationalControls
         ]],
         'circles'=>['Circles','circles.read','circles.manage',[
             'invite_hours'=>['orbit_circle.targeted_invite_lifetime_hours','Targeted invitation validity (hours)',1,168],
+            'public_discovery'=>['orbit_circle.public_discovery_enabled','Allow public Circle discovery and joining',0,1],
         ]],
         'media'=>['Encrypted Media','media.read','media.manage',[
             'owner_quota'=>['orbit_media.per_owner_cipher_quota_bytes','Owner ciphertext quota (bytes)',26214400,2147483648],
@@ -46,6 +47,7 @@ final class OperationalControls
         'moments'=>['Moments','moments.read','moments.manage',[
             'recipient_limit'=>['orbit_moments.max_recipients','Publication recipient limit',1,100],
             'feed_page'=>['orbit_moments.max_feed_page','Maximum feed page size',1,30],
+            'public_allow'=>['orbit_moments.public_allow','Allow reviewed Everyone Moments (deployment gate still applies)',0,1],
         ]],
         'dashboard'=>['Home Dashboard','config.manage','config.manage',[
             'circle_limit'=>['orbit_dashboard.circle_limit','Maximum circles in summary',1,8],
@@ -105,6 +107,7 @@ final class OperationalControls
             'page_size'=>['orbit_plans.page_limit','Maximum plan page size',1,30],
             'worker_batch'=>['orbit_plans.worker_batch','Maximum reminder worker batch',1,40],
             'circle_limit'=>['orbit_plans.max_circles','Maximum invited Circles per plan',1,5],
+            'public_discovery'=>['orbit_plans.public_discovery_enabled','Allow public Plan discovery and joining',0,1],
         ]],
         'activity'=>['Activity Feed','activity.read','activity.manage',[
             'page_size'=>['orbit_activity.feed_page_max','Maximum feed page size',1,30],
@@ -128,7 +131,9 @@ final class OperationalControls
         'location'=>['latest_ttl','fresh_seconds'],
         'social'=>['search_minute','contact_batch','contact_daily'],
         'notifications'=>['project_batch','dispatch_batch'],
-        'plans'=>['worker_batch','circle_limit'],
+        'plans'=>['worker_batch','circle_limit','public_discovery'],
+        'circles'=>['public_discovery'],
+        'moments'=>['public_allow'],
         'activity'=>['project_batch'],
     ];
     private const WORKER_FIELDS=['notifications'=>['project_batch','dispatch_batch'],'plans'=>['worker_batch'],'activity'=>['project_batch']];
