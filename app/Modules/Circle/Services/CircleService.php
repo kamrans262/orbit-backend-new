@@ -207,7 +207,7 @@ final class CircleService
         }, 3);
     }
 
-    public function members(string $id, string $user, int $page): array
+    public function members(string $id, string $user, int $page, ?string $device=null): array
     {
         $this->circle($id,$user);
         $pageData = DB::table('circle_members as m')
@@ -221,7 +221,8 @@ final class CircleService
         foreach ($pageData->items() as $member) {
             if ($member->id !== $user && $this->social->isBlockedEitherWay($user,$member->id)) continue;
             $rows[] = ['id'=>$member->id,'display_name'=>$member->display_name,
-                'username'=>$member->username,'role'=>$member->role];
+                'username'=>$member->username,'role'=>$member->role,
+                'avatar_media_id'=>$device===null?null:app(\App\Modules\Media\Services\ProfileAvatarAccess::class)->reference((string)$member->id,$user,$device)];
         }
         return ['items'=>$rows,'page'=>$pageData->currentPage(),
             'has_more'=>$pageData->hasMorePages()];

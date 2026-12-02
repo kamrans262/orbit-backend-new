@@ -361,6 +361,7 @@ Route::prefix('v1')->group(function (): void {
         Route::get('/media/{media}/ciphertext', [MediaController::class,'localCiphertext'])->whereUuid('media')->middleware('throttle:orbit-route-30');
         Route::post('/media/{media}/access', [MediaController::class,'access'])->whereUuid('media')->middleware('throttle:orbit-route-30');
         Route::get('/media/{media}/key-envelope', [MediaController::class,'keyEnvelope'])->whereUuid('media')->middleware('throttle:orbit-route-30');
+        Route::get('/media/{media}/avatar-recipients',[MediaController::class,'avatarRecipients'])->whereUuid('media')->middleware('throttle:orbit-route-20');
         Route::post('/media/{media}/grants', [MediaController::class,'grant'])->whereUuid('media')->middleware('throttle:orbit-route-20');
         Route::delete('/media/{media}/grants/{grant}', [MediaController::class,'revoke'])->whereUuid('media')->whereUuid('grant')->middleware('throttle:orbit-route-20');
         Route::delete('/media/{media}', [MediaController::class,'delete'])->whereUuid('media')->middleware('throttle:orbit-route-10');

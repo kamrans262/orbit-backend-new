@@ -204,6 +204,7 @@ final class SocialGraphService
             $deleted = DB::table('friendships')->where('user_low_id', $low)
                 ->where('user_high_id', $high)->delete();
             if ($deleted) {
+                app(\App\Modules\Media\Services\ProfileAvatarAccess::class)->revokePair($actor,$other);
                 $this->revision($actor, $other, $device, 'social.unfriended');
                 app(\App\Modules\Circle\Services\CircleLifecycleIntegrity::class)
                     ->relationshipChanged($actor,$other,'circle.relationship_unfriended');
@@ -221,6 +222,7 @@ final class SocialGraphService
                 'reason_code' => $reason, 'created_at' => now(),
             ]);
             if (!$inserted) return;
+            app(\App\Modules\Media\Services\ProfileAvatarAccess::class)->revokePair($actor,$other);
             [$low, $high] = $this->canonical($actor, $other);
             // Fail closed: no automatic re-friending when a user unblocks later.
             DB::table('friendships')->where('user_low_id', $low)

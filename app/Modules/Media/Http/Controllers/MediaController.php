@@ -657,6 +657,12 @@ final class MediaController extends Controller
         abort_unless($e,404,'Media unavailable.');
         return $this->response((array)$e);
     }
+    public function avatarRecipients(Request $r,string $media): JsonResponse
+    {
+        [$owner,$device]=$this->actor($r);
+        return $this->response(app(\App\Modules\Media\Services\ProfileAvatarAccess::class)->missing($media,$owner,$device));
+    }
+
     public function grant(Request $r,string $media,MediaPolicy $policy,SocialGraphService $social,
         CircleAccessPolicy $circles): JsonResponse
     {

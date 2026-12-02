@@ -108,19 +108,7 @@ final class SocialGraphController extends Controller
      */
     private function friendAvatar(OrbitUser $subject, string $viewer, string $device): ?string
     {
-        if (config('orbit_media.enabled') !== true || !$subject->avatar_media_id) return null;
-        $media=DB::table('media_objects')->where('id',$subject->avatar_media_id)
-            ->where('owner_user_id',$subject->id)->where('purpose','avatar')
-            ->where('kind','image')->first();
-        if (!$media || !app(\App\Modules\Media\Services\MediaPolicy::class)->canRead($media,$viewer)) return null;
-        $allowed=DB::table('media_device_key_envelopes as e')
-            ->join('media_audience_grants as g','g.id','=','e.grant_id')
-            ->where('e.media_id',$media->id)->where('g.media_id',$media->id)
-            ->where('g.recipient_user_id',$viewer)->where('e.recipient_device_id',$device)
-            ->where('e.variant','original')->whereNull('e.revoked_at')->whereNull('g.revoked_at')
-            ->where(fn($q)=>$q->whereNull('g.expires_at')->orWhere('g.expires_at','>',now()))
-            ->exists();
-        return $allowed?(string)$media->id:null;
+        return app(\App\Modules\Media\Services\ProfileAvatarAccess::class)->reference((string)$subject->id,$viewer,$device);
     }
 
     public function friends(Request $request, SocialGraphService $social): JsonResponse
