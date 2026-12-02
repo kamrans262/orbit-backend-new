@@ -1,6 +1,8 @@
 <?php
 return [
     'public_enabled'=>(bool)env('ORBIT_PUBLIC_MOMENTS_ENABLED',false),
+    // Operational pause only; this cannot override the deployment release gate.
+    'public_allow'=>true,
     'enabled' => (bool) env('ORBIT_M7_MOMENTS_ENABLED', true),
     'rail_hours' => 24,
     'view_days' => 7,
