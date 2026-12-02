@@ -163,7 +163,7 @@ final class OrbitM16SosSafetyTest extends TestCase
         $this->assertDatabaseCount('sos_trusted_contacts',1);
         $incident=$this->postJson('/api/v1/sos/incidents',$this->payload())->assertCreated()->json('data.id');
         $this->assertDatabaseHas('sos_recipients',['incident_id'=>$incident,'user_id'=>$a->id,'source'=>'trusted']);
-        $this->deleteJson('/api/v1/sos/trusted-contacts/'.$contact)->assertNoContent();
+        $this->deleteJson('/api/v1/sos/trusted-contacts/'.$contact)->assertOk();
         $this->assertDatabaseCount('sos_trusted_contacts',0);
         $this->withToken($ta)->getJson('/api/v1/sos/incidents/'.$incident)->assertNotFound();
     }
