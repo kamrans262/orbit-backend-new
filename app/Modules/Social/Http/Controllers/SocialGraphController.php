@@ -79,7 +79,7 @@ final class SocialGraphController extends Controller
 
     public function preview(Request $request, SocialGraphService $social, string $user): JsonResponse
     {
-        [$viewer] = $this->identity($request);
+        [$viewer,$device] = $this->identity($request);
         $subject = $social->assertVisible($viewer, $user);
         $discovery = app(\App\Modules\Social\Services\SocialDiscoveryService::class);
         if (!$discovery->visibleForSearch($viewer, $subject->id)
@@ -91,6 +91,7 @@ final class SocialGraphController extends Controller
         return $this->send([
             'id' => $subject->id, 'display_name' => $subject->display_name,
             'username' => $subject->username,
+            'avatar_media_id' => $this->friendAvatar($subject,(string)$viewer,(string)$device),
             'relationship' => $social->relationship($viewer, $subject->id),
             // Viewer-specific effective decisions, not raw private preferences.
             'presence' => app(\App\Modules\Presence\Services\PresenceAccessPolicy::class)
