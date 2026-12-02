@@ -30,6 +30,42 @@ final class OrbitM24OperationalControlsTest extends TestCase{
         return ['revision'=>$revision,'reason'=>'Approved operational policy test','confirm'=>1,
             'values'=>array_replace(array_map(fn($f)=>min((int)config($f[0]),$f[3]),$fields),$values)];
     }
+    public function test_public_discovery_pauses_through_existing_admin_and_preserves_private_access():void{
+        config(['orbit_circle.enabled'=>true,'orbit_plans.enabled'=>true,
+            'orbit_moments.enabled'=>true,'orbit_media.enabled'=>true,
+            'orbit_moments.public_enabled'=>true]);
+        [$owner,,$ownerToken]=$this->person();
+        [$visitor,,$visitorToken]=$this->person();
+        $circle=$this->withToken($ownerToken)->postJson('/api/v1/circles',[
+            'name'=>'Public Circle','visibility'=>'public',
+        ])->assertCreated()->json('data.id');
+        $private=$this->postJson('/api/v1/circles',['name'=>'Private Circle'])->assertCreated()->json('data.id');
+        $plan=$this->postJson('/api/v1/plans',['client_id'=>(string)Str::uuid(),'title'=>'Public Plan',
+            'visibility'=>'public','starts_at'=>now()->addDays(2)->toIso8601String()])
+            ->assertCreated()->json('data.id');
+        $this->withToken($visitorToken)->getJson('/api/v1/circles/discover')->assertOk()->assertJsonCount(1,'data.items');
+        $this->getJson('/api/v1/plans/discover')->assertOk()->assertJsonCount(1,'data');
+        $this->getJson('/api/v1/moments/public-capability')->assertOk()->assertJsonPath('data.enabled',true);
+
+        $this->be($this->admin(['*']),'admin');
+        $this->post(route('orbit.admin.operations.circles'),$this->controls('circles',['public_discovery'=>0]))->assertRedirect();
+        $this->post(route('orbit.admin.operations.plans'),$this->controls('plans',['public_discovery'=>0]))->assertRedirect();
+        $this->post(route('orbit.admin.operations.moments'),$this->controls('moments',['public_allow'=>0]))->assertRedirect();
+        $this->withToken($visitorToken)->getJson('/api/v1/circles/discover')->assertOk()->assertJsonCount(0,'data.items');
+        $this->getJson('/api/v1/plans/discover')->assertOk()->assertJsonCount(0,'data');
+        $this->postJson('/api/v1/circles/'.$circle.'/join-public',['confirmation'=>'JOIN'])->assertForbidden();
+        $this->postJson('/api/v1/plans/'.$plan.'/join-public',['confirmation'=>'JOIN'])->assertForbidden();
+        $this->getJson('/api/v1/moments/public-capability')->assertOk()->assertJsonPath('data.enabled',false);
+        $this->withToken($ownerToken)->getJson('/api/v1/circles/'.$private)->assertOk();
+        $this->getJson('/api/v1/plans/'.$plan)->assertOk();
+        $this->assertDatabaseHas('circles',['id'=>$private,'visibility'=>'private']);
+        $this->assertDatabaseHas('circles',['id'=>$circle,'visibility'=>'public']);
+
+        $this->post(route('orbit.admin.operations.moments'),$this->controls('moments',['public_allow'=>1],1))->assertRedirect();
+        $this->withToken($visitorToken)->getJson('/api/v1/moments/public-capability')->assertOk()->assertJsonPath('data.enabled',true);
+        config(['orbit_moments.public_enabled'=>false]);
+        $this->getJson('/api/v1/moments/public-capability')->assertOk()->assertJsonPath('data.enabled',false);
+    }
     public function test_all_operational_settings_pages_have_real_revisioned_controls():void{
         $this->be($this->admin(['*']),'admin');
         foreach(OperationalControls::MODULES as $module=>$def){
