@@ -71,6 +71,27 @@ final class OrbitM15PlansTest extends TestCase
         ];
     }
 
+    public function test_public_plan_discovery_excludes_private_plans_and_requires_join(): void
+    {
+        [$owner,,$ownerToken]=$this->principal();
+        [$visitor,,$visitorToken]=$this->principal();
+        $private=$this->withToken($ownerToken)->postJson('/api/v1/plans',$this->sample())
+            ->assertCreated()->json('data.id');
+        $public=$this->withToken($ownerToken)->postJson('/api/v1/plans',array_merge($this->sample(),[
+            'visibility'=>'public','title'=>'Public plan','place_lat'=>30.2,'place_lng'=>71.4,
+        ]))->assertCreated()->json('data.id');
+        $this->assertDatabaseHas('plans',['id'=>$private,'visibility'=>'private']);
+        $response=$this->withToken($visitorToken)->getJson('/api/v1/plans/discover')
+            ->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.id',$public);
+        $this->assertArrayNotHasKey('latitude',$response->json('data.0.place'));
+        $this->withToken($visitorToken)->getJson('/api/v1/plans/'.$public)->assertNotFound();
+        $this->withToken($visitorToken)->postJson('/api/v1/plans/'.$private.'/join-public',['confirmation'=>'JOIN'])->assertNotFound();
+        $this->withToken($visitorToken)->postJson('/api/v1/plans/'.$public.'/join-public',[])->assertUnprocessable();
+        $this->withToken($visitorToken)->postJson('/api/v1/plans/'.$public.'/join-public',['confirmation'=>'JOIN'])->assertOk();
+        $this->withToken($visitorToken)->getJson('/api/v1/plans/'.$public)->assertOk()->assertJsonPath('data.my_rsvp','joined');
+        $this->withToken($visitorToken)->getJson('/api/v1/plans/discover')->assertOk()->assertJsonCount(0,'data');
+    }
+
     public function test_create_idempotency_rsvp_cancel_and_access_scope(): void
     {
         [$organizer,$device,$token]=$this->principal();
