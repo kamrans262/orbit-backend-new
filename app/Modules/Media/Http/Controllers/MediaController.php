@@ -771,6 +771,14 @@ final class MediaController extends Controller
             $this->event($media,'media.grants.updated.v1',$newVersion);
             return $ids;
         },3);
+        if($m->purpose==='avatar' && in_array($kind,['selected_friends','accepted_friends','only_me'],true)
+            && DB::table('orbit_users')->where('id',$actor)->value('avatar_media_id')===$media){
+            foreach($recipientIds as $recipient){
+                DB::table('social_graph_revisions')->insertOrIgnore(['user_id'=>$recipient,'revision'=>0,'updated_at'=>now()]);
+                DB::table('social_graph_revisions')->where('user_id',$recipient)->increment('revision',1,['updated_at'=>now()]);
+            }
+            app(\App\Modules\Realtime\Services\RealtimeSessions::class)->signalUsers('social',$recipientIds);
+        }
         return $this->response(['grant_ids'=>$grantIds,'policy_version'=>$m->policy_version+1],201);
     }
     public function revoke(Request $r,string $media,string $grant): \Illuminate\Http\Response

@@ -73,7 +73,7 @@ final class CircleController extends Controller
     public function listing(Request $r, CircleService $circles): JsonResponse
     {
         $page = (int) ($r->validate(['page'=>['sometimes','integer','between:1,100']])['page'] ?? 1);
-        return $this->result($circles->listing($this->viewer($r),$page));
+        return $this->result($circles->listing($this->viewer($r),$page,(string)$r->attributes->get('orbit_session')->device_id));
     }
     public function create(Request $r, CircleService $circles): JsonResponse
     {

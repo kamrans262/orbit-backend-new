@@ -26,6 +26,40 @@ final class OrbitM10AvatarGrantTest extends TestCase
         return [$owner,$device,app(TokenService::class)->issue($owner,$device,null)['access_token']];
     }
 
+    public function test_current_avatar_missing_keys_are_owner_scoped_and_revoked_on_unfriend(): void
+    {
+        config()->set('orbit_media.enabled',true);
+        [$alice,$aliceDevice,$ownerToken]=$this->person('Alice');
+        [$bob,$bobDevice,$friendToken]=$this->person('Bob');
+        [$outsider,,$outsiderToken]=$this->person('Outsider');
+        $pair=[$alice->id,$bob->id];sort($pair,SORT_STRING);
+        DB::table('friendships')->insert(['user_low_id'=>$pair[0],'user_high_id'=>$pair[1],'created_at'=>now()]);
+        $media=(string)Str::uuid();
+        DB::table('media_objects')->insert(['id'=>$media,'owner_user_id'=>$alice->id,'purpose'=>'avatar',
+            'kind'=>'image','declared_mime'=>'image/jpeg','cipher_suite'=>'aes256gcm-v1','object_key'=>'avatar-test/'.Str::uuid(),
+            'state'=>'ready','created_at'=>now(),'updated_at'=>now()]);
+        DB::table('orbit_users')->where('id',$alice->id)->update(['avatar_media_id'=>$media]);
+        $envelope=fn($device)=>['device_id'=>$device,'variant'=>'original','key_version'=>'v1',
+            'algorithm'=>'x25519-hkdfsha256-aes256gcm-v1','wrapped_key_ciphertext'=>str_repeat('W',80)];
+        $this->withToken($ownerToken)->withHeader('Idempotency-Key',(string)Str::uuid())
+            ->postJson('/api/v1/media/'.$media.'/grants',['audience_kind'=>'only_me','target_ids'=>[],
+                'key_envelopes'=>[$envelope($aliceDevice->id)]])->assertCreated();
+        $this->withToken($friendToken)->getJson('/api/v1/people/'.$alice->id.'/preview')->assertOk()
+            ->assertJsonPath('data.avatar_media_id',null);
+        $this->withToken($outsiderToken)->getJson('/api/v1/media/'.$media.'/avatar-recipients')->assertNotFound();
+        $this->withToken($ownerToken)->getJson('/api/v1/media/'.$media.'/avatar-recipients')->assertOk()
+            ->assertJsonCount(1,'data.devices')->assertJsonPath('data.devices.0.device_id',$bobDevice->id);
+        $this->withToken($ownerToken)->withHeader('Idempotency-Key',(string)Str::uuid())
+            ->postJson('/api/v1/media/'.$media.'/grants',['audience_kind'=>'selected_friends','target_ids'=>[$bob->id],
+                'key_envelopes'=>[$envelope($bobDevice->id)]])->assertCreated();
+        $this->withToken($ownerToken)->getJson('/api/v1/media/'.$media.'/avatar-recipients')->assertOk()->assertJsonCount(0,'data.devices');
+        $this->withToken($friendToken)->getJson('/api/v1/people/'.$alice->id.'/preview')->assertOk()
+            ->assertJsonPath('data.avatar_media_id',$media);
+        $this->withToken($friendToken)->deleteJson('/api/v1/friends/'.$alice->id)->assertOk();
+        $this->assertNotNull(DB::table('media_audience_grants')->where('media_id',$media)->where('recipient_user_id',$bob->id)->value('revoked_at'));
+        $this->withToken($friendToken)->getJson('/api/v1/media/'.$media.'/key-envelope?device_id='.$bobDevice->id.'&variant=original')->assertNotFound();
+    }
+
     public function test_private_avatar_requires_explicit_location_binding_and_is_revoked_with_share(): void
     {
         config()->set('orbit_location.enabled',true);

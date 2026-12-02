@@ -94,7 +94,7 @@ final class CircleService
             })->count();
     }
 
-    public function listing(string $user, int $page): array
+    public function listing(string $user, int $page, ?string $device=null): array
     {
         $items = DB::table('circles as c')
             ->join('circle_members as cm', fn ($j) => $j->on('cm.circle_id','=','c.id')->whereNull('cm.removed_at'))
@@ -107,7 +107,22 @@ final class CircleService
         foreach ($items->items() as $circle) {
             if (!$this->active($circle->owner_id)
                 || $this->social->isBlockedEitherWay($user,$circle->owner_id)) continue;
-            $result[] = [...$this->format($circle,$user),'role'=>$circle->role];
+            $previews=[];
+            if($device!==null && $this->temporary->state($circle)!=='archive_due'){
+                $members=DB::table('circle_members as m')->join('orbit_users as u','u.id','=','m.user_id')
+                    ->where('m.circle_id',$circle->id)->whereNull('m.removed_at')
+                    ->where('u.status','active')->whereNull('u.deletion_requested_at')
+                    ->whereNotExists(function($q)use($user){
+                        $q->selectRaw('1')->from('blocks as b')->where(fn($x)=>$x
+                            ->where(fn($y)=>$y->where('b.blocker_id',$user)->whereColumn('b.blocked_id','m.user_id'))
+                            ->orWhere(fn($y)=>$y->where('b.blocked_id',$user)->whereColumn('b.blocker_id','m.user_id')));
+                    })->orderBy('m.joined_at')->orderBy('m.user_id')->limit(3)
+                    ->get(['u.id','u.display_name','u.username','m.role']);
+                foreach($members as $member)$previews[]=['id'=>$member->id,'display_name'=>$member->display_name,
+                    'username'=>$member->username,'role'=>$member->role,
+                    'avatar_media_id'=>app(\App\Modules\Media\Services\ProfileAvatarAccess::class)->reference((string)$member->id,$user,$device)];
+            }
+            $result[] = [...$this->format($circle,$user),'role'=>$circle->role,'avatar_members'=>$previews];
         }
         return ['items'=>$result,'page'=>$items->currentPage(),'has_more'=>$items->hasMorePages()];
     }

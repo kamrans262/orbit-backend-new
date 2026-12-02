@@ -141,8 +141,19 @@ final class ProfileSettingsController extends Controller
             if ($hasAvatar && $avatar !== $oldAvatar) {
                 if ($oldAvatar !== null) {
                     $references->release($oldAvatar,$locked->id,'avatar',$locked->id);
+                    $oldGrants=DB::table('media_audience_grants')->where('media_id',$oldAvatar)->where('issuer_user_id',$locked->id)
+                        ->where('recipient_user_id','<>',$locked->id)->whereNull('revoked_at')->pluck('id');
+                    DB::table('media_device_key_envelopes')->whereIn('grant_id',$oldGrants)->update(['revoked_at'=>now(),'updated_at'=>now()]);
+                    DB::table('media_audience_grants')->whereIn('id',$oldGrants)->update(['revoked_at'=>now(),'updated_at'=>now()]);
                 }
                 $changedFields[]='avatar_media_id';
+                $friends=DB::table('friendships')->where(fn($q)=>$q->where('user_low_id',$locked->id)->orWhere('user_high_id',$locked->id))->get();
+                $ids=$friends->map(fn($f)=>$f->user_low_id===$locked->id?$f->user_high_id:$f->user_low_id)->all();
+                foreach($ids as $id){
+                    DB::table('social_graph_revisions')->insertOrIgnore(['user_id'=>$id,'revision'=>0,'updated_at'=>now()]);
+                    DB::table('social_graph_revisions')->where('user_id',$id)->increment('revision',1,['updated_at'=>now()]);
+                }
+                app(\App\Modules\Realtime\Services\RealtimeSessions::class)->signalUsers('social',$ids);
             }
             foreach ($changedFields as $field) {
                 // Only names of changed fields in logs, never media IDs.
