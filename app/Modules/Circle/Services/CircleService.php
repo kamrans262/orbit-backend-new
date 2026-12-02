@@ -185,6 +185,8 @@ final class CircleService
     public function discover(string $user,int $page): array
     {
         abort_unless($this->active($user),403);
+        if (!(bool) config('orbit_circle.public_discovery_enabled',true))
+            return ['items'=>[],'page'=>$page,'has_more'=>false];
         $rows=DB::table('circles as c')->join('orbit_users as u','u.id','=','c.owner_id')
             ->where('c.visibility','public')->whereNull('c.archived_at')
             ->where(fn($q)=>$q->whereNull('c.expires_at')->orWhere('c.expires_at','>',now()))
@@ -206,6 +208,7 @@ final class CircleService
 
     public function joinPublic(string $id,string $user): array
     {
+        abort_unless((bool) config('orbit_circle.public_discovery_enabled',true),403,'Public Circle joining is paused.');
         return DB::transaction(function()use($id,$user):array{
             $circle=DB::table('circles')->where('id',$id)->where('visibility','public')
                 ->whereNull('archived_at')->lockForUpdate()->first();
