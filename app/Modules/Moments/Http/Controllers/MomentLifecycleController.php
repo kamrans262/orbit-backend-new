@@ -45,6 +45,7 @@ final class MomentLifecycleController extends Controller
             $locked=DB::table('moments')->where('id',$moment)->lockForUpdate()->first();
             abort_unless($locked && $locked->state==='published'
                 && now()->lt($locked->view_expires_at),404);
+            abort_if($locked->audience_kind==='everyone',422,'Delete and republish with newly encrypted media to change public visibility.');
             $current=(int)$locked->audience_revision;
             if((int)$d['revision']===$current-1 &&
                 $locked->audience_kind===$d['audience_kind']){
@@ -119,6 +120,7 @@ final class MomentLifecycleController extends Controller
         DB::transaction(function()use($m,$moment):void{
             $locked=DB::table('moments')->where('id',$moment)->lockForUpdate()->first();
             if(!$locked || $locked->deleted_at!==null)return;
+            DB::table('public_moment_keys')->where('moment_id',$moment)->delete();
             DB::table('moments')->where('id',$moment)->update(['state'=>'deleted','deleted_at'=>now(),'updated_at'=>now()]);
             $ids=DB::table('moment_recipients')->where('moment_id',$moment)->pluck('authorizing_grant_id')->all();
             $this->revokeGrants(array_unique($ids));

@@ -26,6 +26,12 @@ final class MomentPolicy
     public function context(object $moment,string $viewer,?string $requested=null):?string
     {
         if (!$this->active($moment)) return null;
+        if(($moment->audience_kind??null)==='everyone'){
+            $media=DB::table('moment_media')->where('moment_id',$moment->id)->where('role','primary')->value('media_id');
+            if(!$media||!app(PublicMomentKeys::class)->record($media,$viewer))return null;
+            if($requested==='self'&&$viewer===$moment->creator_id)return 'self';
+            return $requested===null||$requested==='everyone'?'everyone':null;
+        }
         if($moment->creator_id===$viewer) {
             if($requested===null||$requested==='self')return 'self';
             return DB::table('moment_audience')->where('moment_id',$moment->id)

@@ -597,18 +597,18 @@ final class MediaController extends Controller
             ->whereNull('g.revoked_at')
             ->where(fn($q)=>$q->whereNull('g.expires_at')->orWhere('g.expires_at','>',now()))
             ->first(['e.id']);
-        abort_unless($env,404,'Media unavailable.');
+        abort_unless($env||app(\App\Modules\Moments\Services\PublicMomentKeys::class)->record($media,$actor,$variant),404,'Media unavailable.');
         if($store->mode()==='local_chunked') {
             return $this->response([
                 'download_mode'=>'authenticated',
                 'download_path'=>'/media/'.rawurlencode($media).'/ciphertext?variant='.rawurlencode($variant),
                 'sha256_ciphertext'=>$row->cipher_sha256,
-                'envelope_ref'=>$env->id,
+                'envelope_ref'=>$env?->id,
             ]);
         }
         return $this->response(['ciphertext_url'=>$store->download($row->object_key),
             'expires_at'=>now()->addSeconds((int)config('orbit_media.url_ttl_seconds'))->toIso8601String(),
-            'sha256_ciphertext'=>$row->cipher_sha256,'envelope_ref'=>$env->id]);
+            'sha256_ciphertext'=>$row->cipher_sha256,'envelope_ref'=>$env?->id]);
     }
 
     public function localCiphertext(Request $r,string $media,MediaPolicy $policy,
@@ -626,7 +626,7 @@ final class MediaController extends Controller
             ->whereNull('g.revoked_at')
             ->where(fn($q)=>$q->whereNull('g.expires_at')->orWhere('g.expires_at','>',now()))
             ->exists();
-        abort_unless($exists,404,'Media unavailable.');
+        abort_unless($exists||app(\App\Modules\Moments\Services\PublicMomentKeys::class)->record($media,$actor,$d['variant']),404,'Media unavailable.');
         $row=$d['variant']==='original'?$m:DB::table('media_variants')
             ->where('media_id',$media)->where('variant',$d['variant'])
             ->where('state','ready')->first();
@@ -654,8 +654,11 @@ final class MediaController extends Controller
             ->whereNull('g.revoked_at')
             ->where(fn($q)=>$q->whereNull('g.expires_at')->orWhere('g.expires_at','>',now()))
             ->first(['e.wrapped_key_ciphertext','e.key_version','e.algorithm','e.grant_id']);
-        abort_unless($e,404,'Media unavailable.');
-        return $this->response((array)$e);
+        if($e)return $this->response((array)$e);
+        $public=app(\App\Modules\Moments\Services\PublicMomentKeys::class);
+        $row=$public->record($media,$actor,$d['variant']);
+        abort_unless($row,404,'Media unavailable.');
+        return $this->response(['public_moment_key'=>$public->material($row)]);
     }
     public function avatarRecipients(Request $r,string $media): JsonResponse
     {

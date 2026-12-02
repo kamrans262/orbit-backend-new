@@ -86,7 +86,7 @@ final class MomentController extends Controller
             ->where('context_id',$engagementContext)->whereNull('deleted_at')->count();
         // Only the owner can inspect the complete intended audience. Other
         // viewers receive only their own authorized context (never a roster).
-        $ownerAudience=[];
+        $ownerAudience=$m->audience_kind==='everyone'?['audience_kind'=>'everyone']:[];
         if($viewer===$m->creator_id){
             $targets=DB::table('moment_audience')->where('moment_id',$m->id)
                 ->where('version',$m->audience_revision)->whereNull('revoked_at')
@@ -121,13 +121,16 @@ final class MomentController extends Controller
             'context_id'=>$context,'published_at'=>$m->published_at,
             'rail_expires_at'=>$m->rail_expires_at,'view_expires_at'=>$m->view_expires_at,
             'audience_revision'=>(int)$m->audience_revision,'publish_version'=>(int)$m->publish_version,
+            'public_consent'=>['sometimes','boolean'],
+            'public_keys'=>['sometimes','array','size:2'],
+            'public_keys.*'=>['array:owner,transfer,purpose,variant,length,key,prefix'],
             'caption_ciphertext'=>$m->caption_ciphertext,'caption_key_version'=>$m->caption_key_version];
     }
     private function pairsWrite(string $moment,array $pairs,string $kind,array $targets,int $version):void
     {
-        $audiences=$kind==='only_me'||$kind==='accepted_friends'?[null]:$targets;
+        $audiences=in_array($kind,['only_me','accepted_friends','everyone'],true)?[null]:$targets;
         foreach($audiences as $target) {
-            $context=$kind==='selected_circles'?'circle:'.$target:($kind==='only_me'?'self':'friends');
+            $context=$kind==='selected_circles'?'circle:'.$target:($kind==='only_me'?'self':($kind==='everyone'?'everyone':'friends'));
             DB::table('moment_audience')->insert([
                 'id'=>(string)Str::uuid7(),'moment_id'=>$moment,'audience_kind'=>$kind,
                 'target_id'=>$target,'context_id'=>$context,'version'=>$version,'created_at'=>now(),
@@ -145,7 +148,7 @@ final class MomentController extends Controller
         [$owner]=$this->actor($r);$key=$this->idem($r);
         $d=$r->validate([
             'client_id'=>['required','uuid'],'media_id'=>['required','uuid'],
-            'audience_kind'=>['required','in:only_me,accepted_friends,selected_friends,selected_circles'],
+            'audience_kind'=>['required','in:only_me,accepted_friends,selected_friends,selected_circles,everyone'],
             'target_ids'=>['present','array','max:100'],'target_ids.*'=>['uuid','distinct'],
             'caption_ciphertext'=>['nullable','string','max:8192'],
             'caption_key_version'=>['nullable','string','max:40'],
@@ -155,6 +158,10 @@ final class MomentController extends Controller
             'tagged_user_ids'=>['sometimes','array','max:20'],
             'tagged_user_ids.*'=>['required','uuid','distinct'],
         ]);
+        if($d['audience_kind']==='everyone'){
+            abort_unless(config('orbit_moments.public_enabled')===true,403,'Public Moments are not enabled.');
+            abort_unless(($d['public_consent']??false)===true&&isset($d['public_keys'])&&empty($d['target_ids'])&&empty($d['tagged_user_ids'])&&empty($d['location_consent'])&&empty($d['place_ciphertext']),422,'Explicit public consent is required; location and tags are private.');
+        }else abort_if(isset($d['public_keys'])||isset($d['public_consent']),422,'Public keys are not accepted for private content.');
         abort_if(!empty($d['caption_ciphertext'])&&empty($d['caption_key_version']),422);
         abort_if(!empty($d['place_ciphertext'])
             && (empty($d['place_key_version']) || empty($d['location_consent'])),422,
@@ -176,7 +183,9 @@ final class MomentController extends Controller
                 'Media is already attached to another consumer.');
             abort_if(DB::table('moments')->where('creator_id',$owner)->where('client_id',$d['client_id'])->exists(),409,'Client publish conflict.');
             app(\App\Modules\Camera\Services\CameraPolicy::class)->validate((array)$media,409,true);
-            $pairs=$audience->resolve($owner,$media->id,$d['audience_kind'],$d['target_ids']);
+            $public=$d['audience_kind']==='everyone';
+            $pairs=$audience->resolve($owner,$media->id,$public?'only_me':$d['audience_kind'],$d['target_ids']);
+            if($public)$pairs=[];
             $tags=$d['tagged_user_ids']??[];
             if($tags){
                 $eligible=array_column($pairs,'recipient');
@@ -205,6 +214,7 @@ final class MomentController extends Controller
             DB::table('moment_media')->insert(['moment_id'=>$id,'media_id'=>$media->id,'role'=>'primary','position'=>0,'created_at'=>$when]);
             $refs->attach($media->id,$owner,'moment',$id);
             $this->pairsWrite($id,$pairs,$d['audience_kind'],$d['target_ids'],1);
+            if($public)app(\App\Modules\Moments\Services\PublicMomentKeys::class)->store($id,$media,$d['public_keys']);
             foreach($tags as $tag){
                 DB::table('moment_people_tags')->insert([
                     'moment_id'=>$id,'tagged_user_id'=>$tag,'created_at'=>$when,
@@ -250,23 +260,33 @@ final class MomentController extends Controller
         ]);
     }
 
+    public function publicCapability(Request $r):JsonResponse
+    {
+        $this->actor($r);
+        return $this->reply(['enabled'=>config('orbit_moments.public_enabled')===true]);
+    }
+
     public function feed(Request $r,MomentPolicy $policy,?string $circle=null,?string $profile=null):JsonResponse
     {
         [$viewer]=$this->actor($r);
         $d=$r->validate(['before'=>['nullable','date'],'before_id'=>['nullable','uuid'],
-            'limit'=>['nullable','integer','min:1','max:30']]);
+            'limit'=>['nullable','integer','min:1','max:30'],'include_public'=>['nullable','boolean'],'public_only'=>['nullable','boolean']]);
         $limit=(int)($d['limit']??20);$limit=min($limit,(int)config('orbit_moments.max_feed_page',30));
         $rail=$r->is('api/v1/moments/rail');
+        $public=!$circle&&config('orbit_moments.public_enabled')===true&&($r->boolean('include_public')||$r->boolean('public_only'));
         $q=DB::table('moments')->where('state','published')->whereNull('deleted_at')
             ->where('view_expires_at','>',now())
-            ->where(function($authorized)use($viewer){
+            ->where(function($authorized)use($viewer,$public){
                 $authorized->where('creator_id',$viewer)->orWhereExists(function($sub)use($viewer){
                     $sub->selectRaw('1')->from('moment_recipients as visible')
                         ->whereColumn('visible.moment_id','moments.id')
                         ->whereColumn('visible.version','moments.audience_revision')
                         ->where('visible.viewer_id',$viewer)->whereNull('visible.revoked_at');
                 });
+                if($public)$authorized->orWhere('audience_kind','everyone');
             });
+        if($r->boolean('public_only'))$q->where('audience_kind',$public?'everyone':'__disabled__');
+        elseif(!$public)$q->where('audience_kind','!=','everyone');
         if($rail)$q->where('rail_expires_at','>',now());
         if($profile)$q->where('creator_id',$profile);
         if($circle)$q->whereExists(function($sub)use($viewer,$circle){

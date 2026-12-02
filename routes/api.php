@@ -371,7 +371,8 @@ Route::prefix('v1')->group(function (): void {
         Route::delete('/media/{media}', [MediaController::class,'delete'])->whereUuid('media')->middleware('throttle:orbit-route-10');
 
         // M7 private Moments: every route inherits verified Orbit device auth.
-        // Fixed paths precede dynamic UUID routes. No public Moment discovery.
+        // Fixed paths precede dynamic UUID routes.
+        Route::get('/moments/public-capability',[MomentController::class,'publicCapability'])->middleware('throttle:orbit-route-20');
         Route::post('/moments', [MomentController::class,'publish'])->middleware('throttle:orbit-route-10');
         Route::get('/moments', [MomentController::class,'feed'])->middleware('throttle:orbit-route-45');
         Route::get('/moments/rail', [MomentController::class,'rail'])->middleware('throttle:orbit-route-45');

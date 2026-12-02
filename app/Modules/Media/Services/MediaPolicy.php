@@ -47,6 +47,7 @@ final class MediaPolicy
         }
         if ($media->owner_user_id === $viewer) return true;
         if ($this->social->isBlockedEitherWay($viewer,$media->owner_user_id)) return false;
+        if ($media->purpose==='moment'&&$published!==null&&app(\App\Modules\Moments\Services\PublicMomentKeys::class)->record($media->id,$viewer))return true;
         if ($media->purpose === 'sos') return false; // Separate authorized SOS responder policy in M16.
         $grants=DB::table('media_audience_grants')->where('media_id',$media->id)
             ->where('recipient_user_id',$viewer)
