@@ -59,10 +59,7 @@ final class SosService
             $circle=$normalized['circle_id'];
             $circleResponders=$circle
                 ? $this->policy->defaultCircleResponders($circle,$actor) : [];
-            $trusted=DB::table('sos_trusted_contacts')->where('owner_id',$actor)
-                ->where('state','accepted')->limit(100)->pluck('recipient_id')->all();
-            $trusted=array_values(array_filter($trusted,
-                fn($id)=>$this->policy->trusted($actor,(string)$id)));
+            $trusted=$this->policy->trustedResponders($actor);
             $id=(string)Str::uuid();
             $now=now();
             $location=$normalized['share_location']?Crypt::encryptString(json_encode([
@@ -70,7 +67,6 @@ final class SosService
                 'longitude'=>$normalized['longitude'],
                 'captured_at'=>$normalized['location_captured_at'],
             ],JSON_THROW_ON_ERROR)):null;
-            $delay=(int)$this->policy->control('escalation_after_seconds','120');
             DB::table('sos_incidents')->insert([
                 'id'=>$id,'initiator_id'=>$actor,'client_id'=>$input['client_id'],
                 'request_hash'=>$hash,'circle_id'=>$circle,'status'=>'active',
@@ -78,7 +74,7 @@ final class SosService
                 'location_ciphertext'=>$location,
                 'location_expires_at'=>$location?$now->copy()->addMinutes(
                     (int)config('orbit_sos.location_ttl_minutes',30)):null,
-                'escalation_due_at'=>$circle && $trusted && $circleResponders ? $now->copy()->addSeconds($delay):null,
+                'escalation_due_at'=>null, // All eligible trusted contacts are included immediately.
                 'created_at'=>$now,'updated_at'=>$now,
             ]);
             $included=[];
@@ -88,12 +84,15 @@ final class SosService
                     $included[$recipient]=true;
                 }
             }
-            // If a Circle has zero eligible responders, contact trusted users
-            // immediately: an emergency must not wait for a useless timeout.
-            if(!$circle || $circleResponders===[])foreach($trusted as $recipient) {
+            // Explicit trusted contacts receive the same SOS immediately.
+            // Deduplicate users; explicit trust takes precedence over Circle routing.
+            foreach($trusted as $recipient) {
                 if(!isset($included[$recipient])) {
                     $this->recipient($id,$recipient,'trusted');
                     $included[$recipient]=true;
+                }else{
+                    DB::table('sos_recipients')->where('incident_id',$id)->where('user_id',$recipient)
+                        ->update(['source'=>'trusted','updated_at'=>now()]);
                 }
             }
             $this->audit->incident($id,$actor,'sos.started');
@@ -239,10 +238,14 @@ final class SosService
         $rows=DB::table('sos_trusted_contacts')
             ->where('owner_id',$actor)->orWhere('recipient_id',$actor)
             ->orderByDesc('created_at')->limit(150)->get();
-        $out=[];
+        $out=[];$seen=[];
+        $rows=$rows->sortBy(fn($r)=>$r->state==='accepted'?0:($r->state==='requested'?1:2));
         foreach($rows as $r){
             if(!$this->policy->active($r->owner_id) || !$this->policy->active($r->recipient_id)
                 || $this->social->isBlockedEitherWay($r->owner_id,$r->recipient_id))continue;
+            $peer=$r->owner_id===$actor?$r->recipient_id:$r->owner_id;
+            if(isset($seen[$peer]))continue;
+            $seen[$peer]=true;
             $out[]=['id'=>$r->id,'owner_id'=>$r->owner_id,
                 'recipient_id'=>$r->recipient_id,'state'=>$r->state,
                 'accepted_at'=>$r->accepted_at];
@@ -250,20 +253,27 @@ final class SosService
         return $out;
     }
 
+    // Serialize both directions of the relationship on the same ordered users.
+    private function lockContactPair(string $a,string $b): void
+    {
+        DB::table('orbit_users')->whereIn('id',[$a,$b])->orderBy('id')->lockForUpdate()->get(['id']);
+    }
+
     public function requestContact(string $actor,string $recipient): array
     {
         abort_unless($this->policy->active($recipient) && $this->social->isFriend($actor,$recipient)
-            && $actor!==$recipient,404,'Trusted contact must be an active friend.');
+            && !$this->social->isBlockedEitherWay($actor,$recipient) && $actor!==$recipient,404,
+            'Trusted contact must be an active friend.');
         DB::transaction(function()use($actor,$recipient):void{
-            $row=DB::table('sos_trusted_contacts')->where('owner_id',$actor)
-                ->where('recipient_id',$recipient)->lockForUpdate()->first();
-            if($row && $row->state==='accepted')return;
-            DB::table('sos_trusted_contacts')->updateOrInsert(
-                ['owner_id'=>$actor,'recipient_id'=>$recipient],
-                ['id'=>$row?->id??(string)Str::uuid(),'state'=>'requested',
-                    'accepted_at'=>null,'updated_at'=>now(),
-                    'created_at'=>$row?->created_at??now()]
-            );
+            $this->lockContactPair($actor,$recipient);
+            $pair=$this->policy->contactPair($actor,$recipient);
+            if((clone $pair)->whereIn('state',['accepted','requested'])->exists())return;
+            // New request gets a new event reference after a previous decline.
+            $pair->delete();
+            DB::table('sos_trusted_contacts')->insert([
+                'owner_id'=>$actor,'recipient_id'=>$recipient,'id'=>(string)Str::uuid(),
+                'state'=>'requested','accepted_at'=>null,'updated_at'=>now(),'created_at'=>now(),
+            ]);
         },3);
         return $this->contacts($actor);
     }
@@ -271,23 +281,33 @@ final class SosService
     public function decideContact(string $id,string $actor,string $state): array
     {
         DB::transaction(function()use($id,$actor,$state):void{
+            $row=DB::table('sos_trusted_contacts')->where('id',$id)->first();
+            abort_unless($row && $row->recipient_id===$actor,404);
+            $this->lockContactPair($row->owner_id,$actor);
             $row=DB::table('sos_trusted_contacts')->where('id',$id)->lockForUpdate()->first();
             abort_unless($row && $row->recipient_id===$actor,404);
+            if($row->state===$state)return;
+            abort_unless($row->state==='requested',409,'Contact request is no longer pending.');
             if($state==='accepted')abort_unless($this->social->isFriend($row->owner_id,$actor)
+                && !$this->social->isBlockedEitherWay($row->owner_id,$actor)
                 && $this->policy->active($row->owner_id),404);
             DB::table('sos_trusted_contacts')->where('id',$id)->update([
-                'state'=>$state,'accepted_at'=>$state==='accepted'?now():null,
-                'updated_at'=>now(),
+                'state'=>$state,'accepted_at'=>$state==='accepted'?now():null,'updated_at'=>now(),
             ]);
+            if($state==='accepted')$this->policy->contactPair($row->owner_id,$actor)
+                ->where('id','!=',$id)->delete();
         },3);
         return $this->contacts($actor);
     }
 
     public function removeContact(string $id,string $actor): void
     {
-        $deleted=DB::table('sos_trusted_contacts')->where('id',$id)
-            ->where(fn($q)=>$q->where('owner_id',$actor)->orWhere('recipient_id',$actor))
-            ->delete();
-        abort_unless($deleted>0,404);
+        DB::transaction(function()use($id,$actor):void{
+            $row=DB::table('sos_trusted_contacts')->where('id',$id)
+                ->where(fn($q)=>$q->where('owner_id',$actor)->orWhere('recipient_id',$actor))->first();
+            abort_unless($row,404);
+            $this->lockContactPair($row->owner_id,$row->recipient_id);
+            $this->policy->contactPair($row->owner_id,$row->recipient_id)->delete();
+        },3);
     }
 }

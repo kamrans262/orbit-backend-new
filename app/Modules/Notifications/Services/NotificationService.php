@@ -28,7 +28,7 @@ final class NotificationService
                 'plan.reminder'=>'plans.reminder',
                 default=>'plans.updated',
             },
-            'security'=>'security.notice', 'sos'=>'sos.received',
+            'security'=>'security.notice', 'sos'=>match($type){'sos.contact_requested'=>'sos.contact_requested','sos.contact_accepted'=>'sos.contact_accepted',default=>'sos.received'},
         ][$category] ?? null;
         if ($template === null) return 0; // No unreviewed producer or broadcast.
         if (!DB::table('notification_templates')->where('key', $template)

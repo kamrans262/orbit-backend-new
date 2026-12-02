@@ -17,6 +17,22 @@ final class NotificationProjector
         $limit=app(\App\Modules\Config\Services\OperationalControls::class)->workerLimit('notifications','project_batch',$limit);$since=now()->subDays(7);
         // Stage 2 bridges existing durable source records; no fake events and
         // no changes to M7's independently maintained Moment inbox.
+        if(Schema::hasTable('sos_trusted_contacts')){
+            foreach(['requested'=>'sos_contact_request','accepted'=>'sos_contact_acceptance'] as $state=>$source){
+                $date=$state==='requested'?'created_at':'accepted_at';
+                $rows=DB::table('sos_trusted_contacts as c')->where('c.state',$state)->where('c.'.$date,'>=',$since)
+                    ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('notification_events as e')
+                        ->where('e.source_type',$source)->whereColumn('e.source_id','c.id'))
+                    ->orderBy('c.'.$date)->limit($limit)->get(['c.*']);
+                foreach($rows as $row){
+                    try{
+                        $stats['sos']+=$this->notices->publish($source,$row->id,'sos',
+                            $state==='requested'?'sos.contact_requested':'sos.contact_accepted',$row->id,
+                            [$state==='requested'?$row->recipient_id:$row->owner_id],null,null,$row->$date);
+                    }catch(\Throwable){$stats['errors']++;}
+                }
+            }
+        }
         if(Schema::hasTable('sos_recipients') && Schema::hasTable('sos_incidents')){
             $rows=DB::table('sos_recipients as r')->where('r.created_at','>=',$since)
                 ->where('r.state','!=','suppressed')

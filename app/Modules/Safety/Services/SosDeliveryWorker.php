@@ -150,9 +150,7 @@ final class SosDeliveryWorker
                     }
                 }
                 if(!$already){
-                    $trusted=DB::table('sos_trusted_contacts')
-                        ->where('owner_id',$incident->initiator_id)->where('state','accepted')
-                        ->limit(100)->pluck('recipient_id');
+                    $trusted=$this->policy->trustedResponders($incident->initiator_id);
                     foreach($trusted as $user){
                         if(!$this->policy->trusted($incident->initiator_id,(string)$user))continue;
                         $this->service->recipient($id,(string)$user,'trusted');

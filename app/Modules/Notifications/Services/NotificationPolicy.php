@@ -114,7 +114,16 @@ final class NotificationPolicy
             return false;
         if ($category === 'sos') {
             $safety=app(\App\Modules\Safety\Services\SosPolicy::class);
-            if(config('orbit_sos.enabled')!==true || !$safety->installed() || $type!=='sos.received')return false;
+            if(config('orbit_sos.enabled')!==true || !$safety->installed())return false;
+            if(in_array($type,['sos.contact_requested','sos.contact_accepted'],true)){
+                $contact=DB::table('sos_trusted_contacts')->where('id',$target)->first();
+                if(!$contact || !$safety->active($contact->owner_id) || !$safety->active($contact->recipient_id))return false;
+                $social=app(\App\Modules\Social\Services\SocialGraphService::class);
+                if(!$social->isFriend($contact->owner_id,$contact->recipient_id) || $social->isBlockedEitherWay($contact->owner_id,$contact->recipient_id))return false;
+                return $type==='sos.contact_requested' ? $contact->state==='requested' && $contact->recipient_id===$user
+                    : $contact->state==='accepted' && $contact->owner_id===$user;
+            }
+            if($type!=='sos.received')return false;
             $incident=DB::table('sos_incidents')->where('id',$target)->first();
             return $incident && $incident->initiator_id!==$user && $safety->canView($incident,$user);
         }

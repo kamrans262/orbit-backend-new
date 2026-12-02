@@ -62,8 +62,24 @@ final class SosPolicy
     {
         return $owner !== $recipient && $this->active($owner) && $this->active($recipient)
             && $this->social->isFriend($owner,$recipient)
-            && DB::table('sos_trusted_contacts')->where('owner_id',$owner)
-                ->where('recipient_id',$recipient)->where('state','accepted')->exists();
+            && !$this->social->isBlockedEitherWay($owner,$recipient)
+            && $this->contactPair($owner,$recipient)->where('state','accepted')->exists();
+    }
+
+    public function contactPair(string $a,string $b): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('sos_trusted_contacts')->where(fn($q)=>$q
+            ->where(fn($x)=>$x->where('owner_id',$a)->where('recipient_id',$b))
+            ->orWhere(fn($x)=>$x->where('owner_id',$b)->where('recipient_id',$a)));
+    }
+
+    public function trustedResponders(string $owner): array
+    {
+        $rows=DB::table('sos_trusted_contacts')->where('state','accepted')
+            ->where(fn($q)=>$q->where('owner_id',$owner)->orWhere('recipient_id',$owner))
+            ->orderBy('id')->get(['owner_id','recipient_id']);
+        $ids=$rows->map(fn($r)=>$r->owner_id===$owner?$r->recipient_id:$r->owner_id)->unique();
+        return $ids->filter(fn($id)=>$this->trusted($owner,(string)$id))->values()->all();
     }
 
     public function circleEligible(string $circle, string $owner, string $recipient): bool
