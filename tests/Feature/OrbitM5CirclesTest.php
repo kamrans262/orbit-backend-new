@@ -26,6 +26,28 @@ final class OrbitM5CirclesTest extends TestCase
         config()->set('orbit_circle.role_changes_enabled', true);
     }
 
+    public function test_public_discovery_requires_explicit_join_and_preserves_private_circles(): void
+    {
+        [$owner,$ownerToken]=$this->person('public_owner');
+        [$visitor,$visitorToken]=$this->person('public_visitor');
+        $private=$this->createCircle($ownerToken,'Private circle');
+        $public=$this->withToken($ownerToken)->postJson('/api/v1/circles',[
+            'name'=>'Public circle','visibility'=>'public',
+        ])->assertCreated()->json('data.id');
+        $this->assertDatabaseHas('circles',['id'=>$private,'visibility'=>'private']);
+        $this->withToken($visitorToken)->getJson('/api/v1/circles/discover')
+            ->assertOk()->assertJsonCount(1,'data.items')->assertJsonPath('data.items.0.id',$public);
+        $this->withToken($visitorToken)->getJson('/api/v1/circles/'.$public)->assertNotFound();
+        $this->withToken($visitorToken)->postJson('/api/v1/circles/'.$private.'/join-public',['confirmation'=>'JOIN'])->assertNotFound();
+        $this->withToken($visitorToken)->postJson('/api/v1/circles/'.$public.'/join-public',[])->assertUnprocessable();
+        $this->withToken($visitorToken)->postJson('/api/v1/circles/'.$public.'/join-public',['confirmation'=>'JOIN'])->assertOk();
+        $this->assertDatabaseHas('circle_members',['circle_id'=>$public,'user_id'=>$visitor->id,'role'=>'member']);
+        $this->assertDatabaseCount('circle_permissions',0);
+        $this->assertFalse(app(\App\Modules\Circle\Services\CircleAccessPolicy::class)
+            ->canAccessProtected($public,$visitor->id,$owner->id,'location'));
+        $this->withToken($visitorToken)->getJson('/api/v1/circles/discover')->assertOk()->assertJsonCount(0,'data.items');
+    }
+
     public function test_unapproved_rollout_gate_rejects_public_usage_but_allows_safe_admin_status(): void
     {
         [$a,$ta] = $this->person('alpha');
