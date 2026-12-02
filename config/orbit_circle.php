@@ -5,6 +5,7 @@ return [
     // trusted-device checks and explicit mutations remain authoritative.
     // Unprovisioned Firebase and destructive retention remain separately OFF.
     'enabled' => (bool) env('ORBIT_M5_CIRCLES_ENABLED', true),
+    'public_discovery_enabled' => (bool) env('ORBIT_PUBLIC_CIRCLES_DISCOVERY_ENABLED', true),
     'targeted_invites_enabled' => (bool) env('ORBIT_M5_TARGETED_INVITES_ENABLED', true),
     // Recipient-bound invitations have a bounded 7-day TTL.
     'targeted_invite_lifetime_hours' => (int) env('ORBIT_M5_TARGETED_INVITE_LIFETIME_HOURS', 168),
