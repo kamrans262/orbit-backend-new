@@ -86,6 +86,7 @@ final class NotificationPolicy
             // friend switches; a new preference must be designed in Stage 3.
             'messages', 'friends' => $this->optionalCategoryPreference($user, $category),
             'plans' => true,
+            'sos' => !$push, // Dedicated Safety transport owns emergency push.
             'security' => true,
             default => false,
         };
@@ -111,6 +112,12 @@ final class NotificationPolicy
             && DB::table('moment_notification_muted_circles')
                 ->where('user_id',$user)->where('circle_id',substr($context,7))->exists())
             return false;
+        if ($category === 'sos') {
+            $safety=app(\App\Modules\Safety\Services\SosPolicy::class);
+            if(config('orbit_sos.enabled')!==true || !$safety->installed() || $type!=='sos.received')return false;
+            $incident=DB::table('sos_incidents')->where('id',$target)->first();
+            return $incident && $incident->initiator_id!==$user && $safety->canView($incident,$user);
+        }
         if ($category === 'moments') {
             $notice = DB::table('moments')->where('id', $target)->first();
             return $notice !== null

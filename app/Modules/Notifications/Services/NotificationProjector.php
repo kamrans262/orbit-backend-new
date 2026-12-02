@@ -12,11 +12,24 @@ final class NotificationProjector
 
     public function run(int $limit=75): array
     {
-        $stats=['moments'=>0,'pings'=>0,'check_ins'=>0,'messages'=>0,'friends'=>0,'circles'=>0,'security'=>0,'errors'=>0];
+        $stats=['moments'=>0,'pings'=>0,'check_ins'=>0,'messages'=>0,'friends'=>0,'circles'=>0,'security'=>0,'sos'=>0,'errors'=>0];
         if(config('orbit_notifications.enabled')!==true || !$this->policy->installed())return $stats;
         $limit=app(\App\Modules\Config\Services\OperationalControls::class)->workerLimit('notifications','project_batch',$limit);$since=now()->subDays(7);
         // Stage 2 bridges existing durable source records; no fake events and
         // no changes to M7's independently maintained Moment inbox.
+        if(Schema::hasTable('sos_recipients') && Schema::hasTable('sos_incidents')){
+            $rows=DB::table('sos_recipients as r')->where('r.created_at','>=',$since)
+                ->where('r.state','!=','suppressed')
+                ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('notification_events as e')
+                    ->where('e.source_type','sos_recipient')->whereColumn('e.source_id','r.id'))
+                ->orderBy('r.created_at')->limit($limit)->get(['r.*']);
+            foreach($rows as $row){
+                try{
+                    $stats['sos']+=$this->notices->publish('sos_recipient',$row->id,'sos',
+                        'sos.received',$row->incident_id,[$row->user_id],null,null,$row->created_at);
+                }catch(\Throwable){$stats['errors']++;}
+            }
+        }
         if(Schema::hasTable('moment_notification_inbox')){
             $rows=DB::table('moment_notification_inbox as n')
                 ->where('n.created_at','>=',$since)

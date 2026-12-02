@@ -25,6 +25,21 @@ final class NotificationController extends Controller
         return response()->json(['data'=>$data])->header('Cache-Control','private, no-store');
     }
 
+    /** A bounded catch-up when cron is delayed. No transport or push is invoked.
+     * The shared cache throttle avoids multiplying global projection on polling.
+     */
+    private function catchUp(): void
+    {
+        try{
+            if(!\Illuminate\Support\Facades\Cache::store('database')->add('orbit:notification-inbox-catchup',true,10))return;
+            if(Schema::hasTable('moment_events_outbox') && Schema::hasTable('moment_notification_projected_events'))
+                app(\App\Modules\Moments\Services\MomentNotificationOutboxWorker::class)->run(20);
+            app(\App\Modules\Notifications\Services\NotificationProjector::class)->run(30);
+        }catch(\Throwable $e){
+            \Illuminate\Support\Facades\Log::warning('orbit.notifications.catchup_failed',['exception'=>get_class($e)]);
+        }
+    }
+
     public function index(Request $request): JsonResponse
     {
         [$user]=$this->policy->actor($request);
@@ -33,6 +48,7 @@ final class NotificationController extends Controller
             'cursor'=>['nullable','string','max:160'],
             'category'=>['nullable','string',Rule::in(config('orbit_notifications.categories',[]))],
         ]);
+        if(empty($data['cursor']))$this->catchUp();
         return $this->response($this->notifications->page($user,
             (int)($data['limit']??20),$data['cursor']??null,$data['category']??null));
     }
@@ -69,6 +85,7 @@ final class NotificationController extends Controller
     public function unread(Request $request): JsonResponse
     {
         [$user]=$this->policy->actor($request);
+        $this->catchUp();
         return $this->response([
             'count'=>$this->notifications->unread($user),
             'updated_at'=>now()->toIso8601String(),

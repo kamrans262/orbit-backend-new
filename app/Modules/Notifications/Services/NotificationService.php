@@ -28,7 +28,7 @@ final class NotificationService
                 'plan.reminder'=>'plans.reminder',
                 default=>'plans.updated',
             },
-            'security'=>'security.notice',
+            'security'=>'security.notice', 'sos'=>'sos.received',
         ][$category] ?? null;
         if ($template === null) return 0; // No unreviewed producer or broadcast.
         if (!DB::table('notification_templates')->where('key', $template)
@@ -112,12 +112,35 @@ final class NotificationService
                         ? hash('sha256',$row->category.'|'.$row->context_id)
                         : null,
                 'target'=>['kind'=>$row->category,'opaque_id'=>$row->target_id],
+                'destination'=>$this->destination($row,$owner),
             ];
             if (count($out)>=$limit) break;
         }
         $more = ($scanned < $rows->count() || $rows->count() === $window);
         $next = $more && $last ? rtrim(strtr(base64_encode($last->created_at.'|'.$last->id), '+/', '-_'), '=') : null;
         return ['items'=>$out,'next_cursor'=>$next];
+    }
+
+    // Only called after canView; destination identifiers never authorize access.
+    private function destination(object $row,string $owner): ?array
+    {
+        if($row->category==='messages'){
+            $message=DB::table('messaging_messages')->where('id',$row->target_id)->first();
+            $thread=$message?DB::table('messaging_conversations')->where('id',$message->conversation_id)->first():null;
+            if($thread && $thread->kind==='circle' && $thread->circle_id)
+                return ['kind'=>'circle_chat','id'=>$thread->circle_id];
+            if($thread && $thread->kind==='direct' && $message->sender_id!==$owner)
+                return ['kind'=>'direct_chat','id'=>$message->sender_id];
+        }
+        if($row->category==='circles'){
+            if(in_array($row->type,['circle.role_changed','circle.permission_revoked'],true))
+                return ['kind'=>'circle','id'=>$row->target_id];
+            if($row->type==='circle.joined'){
+                $circle=DB::table('circle_invites')->where('id',$row->target_id)->value('circle_id');
+                if($circle)return ['kind'=>'circle','id'=>$circle];
+            }
+        }
+        return null;
     }
 
     public function unread(string $user): int
