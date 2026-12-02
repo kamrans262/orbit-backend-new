@@ -39,9 +39,10 @@ final class AdminPlanController extends Controller
                 'events'=>DB::table('plan_change_events')->whereNull('projected_at')->count(),
             ];
             if($area==='directory'){
-                $args=$r->validate(['status'=>['nullable',Rule::in(['scheduled','cancelled'])],'plan_id'=>['nullable','uuid']]);
+                $args=$r->validate(['status'=>['nullable',Rule::in(['scheduled','cancelled'])],'plan_id'=>['nullable','uuid'],'visibility'=>['nullable',Rule::in(['public','private'])]]);
                 $directory=DB::table('plans as p')
-                    ->select('p.id','p.status','p.revision','p.created_at','p.starts_at')
+                    ->select('p.id','p.status','p.revision','p.created_at','p.starts_at','p.visibility')
+                    ->when($args['visibility']??null,fn($q,$v)=>$q->where('p.visibility',$v))
                     ->selectSub(DB::table('plan_invitees as i')->selectRaw('count(*)')
                         ->whereColumn('i.plan_id','p.id'),'invited_count')
                     ->when($args['status']??null,fn($q,$s)=>$q->where('p.status',$s))

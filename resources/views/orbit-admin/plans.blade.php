@@ -40,12 +40,13 @@
  <div class="panel-head"><div><h2>Plan Directory</h2><p>Paginated operational records. Operational identifiers and state only; private titles, descriptions, places and participant identities are hidden.</p></div></div>
  <form method="get" action="{{ route('orbit.admin.plans.directory') }}" class="heading-actions" style="display:flex;gap:8px;flex-wrap:wrap">
   <label>Plan UUID<input name="plan_id" maxlength="36" value="{{ request('plan_id') }}"></label><select name="status"><option value="">All states</option>@foreach(['scheduled','cancelled'] as $status)<option value="{{ $status }}" @selected(request('status')===$status)>{{ ucfirst($status) }}</option>@endforeach</select>
+  <label>Visibility<select name="visibility"><option value="">All</option>@foreach(['public','private'] as $visibility)<option value="{{ $visibility }}" @selected(request('visibility')===$visibility)>{{ ucfirst($visibility) }}</option>@endforeach</select></label>
   <button class="btn secondary" type="submit">Filter</button>
  </form>
- <div class="table-scroll"><table><thead><tr><th>OPAQUE PLAN ID</th><th>STATE</th><th>REVISION</th><th>INVITEES</th><th>CREATED (UTC)</th></tr></thead><tbody>
+ <div class="table-scroll"><table><thead><tr><th>OPAQUE PLAN ID</th><th>STATE</th><th>VISIBILITY</th><th>REVISION</th><th>INVITEES</th><th>CREATED (UTC)</th></tr></thead><tbody>
  @forelse($directory as $p)
-  <tr><td><code title="{{ $p->id }}">{{ substr($p->id,0,8) }}…</code></td><td><span class="pill {{ $p->status==='cancelled'?'danger':'neutral' }}">{{ $p->status }}</span></td><td>{{ $p->revision }}</td><td>{{ $p->invited_count }}</td><td>{{ $p->created_at }}</td></tr>
- @empty<tr><td colspan="5">No matching plans.</td></tr>@endforelse
+  <tr><td><code title="{{ $p->id }}">{{ substr($p->id,0,8) }}…</code></td><td><span class="pill {{ $p->status==='cancelled'?'danger':'neutral' }}">{{ $p->status }}</span></td><td>{{ ucfirst($p->visibility) }}</td><td>{{ $p->revision }}</td><td>{{ $p->invited_count }}</td><td>{{ $p->created_at }}</td></tr>
+ @empty<tr><td colspan="6">No matching plans.</td></tr>@endforelse
  </tbody></table></div>{{ $directory->links() }}
 </section>
 @if(auth()->guard('admin')->user()?->canPerform('plans.manage'))

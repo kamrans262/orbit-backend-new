@@ -23,6 +23,7 @@ final class AdminMomentController extends Controller
         }
         $d=$r->validate(['moment_id'=>['nullable','uuid'],'report_id'=>['nullable','uuid']]);
         $metrics=[
+            'public'=>DB::table('moments')->where('audience_kind','everyone')->where('state','published')->count(),
             'published'=>DB::table('moments')->where('state','published')->count(),
             'expired'=>DB::table('moments')->where('state','expired')->count(),
             'restricted'=>DB::table('moments')->where('state','restricted')->count(),

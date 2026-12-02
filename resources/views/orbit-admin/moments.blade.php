@@ -11,6 +11,7 @@
   @include('orbit-admin.partials.module-readiness', ['installed'=>$installed,'enabled'=>$enabled])
 @else
 <div class="stat-grid">
+ <article class="stat-card"><span class="stat-label">Public Moments</span><strong>{{ $metrics['public'] }}</strong><p>{{ config('orbit_moments.public_enabled')?'Enabled':'Disabled' }}</p></article>
  <article class="stat-card"><span class="stat-label">Published Moments</span><strong>{{ $metrics['published'] }}</strong></article>
  <article class="stat-card"><span class="stat-label">Expired Moments</span><strong>{{ $metrics['expired'] }}</strong></article>
  <article class="stat-card"><span class="stat-label">Restricted Moments</span><strong>{{ $metrics['restricted'] }}</strong></article>

@@ -22,6 +22,7 @@ final class MomentLifecycleWorker
                     if(!$m){DB::table('moment_lifecycle_jobs')->where('id',$j->id)->update(['state'=>'done','processed_at'=>now()]);return;}
                     if($j->job_type==='view_expiry'){
                         if($m->state==='published' && now()->gte($m->view_expires_at)) {
+                            DB::table('public_moment_keys')->where('moment_id',$m->id)->delete();
                             DB::table('moments')->where('id',$m->id)->update(['state'=>'expired','updated_at'=>now()]);
                             DB::table('moment_events_outbox')->insert(['id'=>(string)Str::uuid7(),'moment_id'=>$m->id,'event_type'=>'moment.expired.v1',
                                 'audience_revision'=>$m->audience_revision,'status'=>'pending','created_at'=>now()]);
@@ -54,6 +55,7 @@ final class MomentLifecycleWorker
                             $stats['queued_purges']++;
                         }
                         DB::table('moment_people_tags')->where('moment_id',$m->id)->delete();
+                        DB::table('public_moment_keys')->where('moment_id',$m->id)->delete();
                         DB::table('moments')->where('id',$m->id)->update(['state'=>'deleted',
                             'deleted_at'=>$m->deleted_at??now(),'updated_at'=>now()]);
                     }

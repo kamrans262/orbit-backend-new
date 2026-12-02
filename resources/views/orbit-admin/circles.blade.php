@@ -11,7 +11,8 @@
   @include('orbit-admin.partials.module-readiness', ['installed'=>$installed,'enabled'=>$enabled])
 @else
 <div class="stat-grid">
-  <article class="stat-card"><span class="stat-label">Active Circles</span><strong>{{ $metrics['active'] }}</strong><p>Private groups currently active</p></article>
+  <article class="stat-card"><span class="stat-label">Public Circles</span><strong>{{ $metrics['public'] }}</strong><p>Active discoverable groups</p></article>
+  <article class="stat-card"><span class="stat-label">Active Circles</span><strong>{{ $metrics['active'] }}</strong><p>All active groups</p></article>
   <article class="stat-card"><span class="stat-label">Archived Circles</span><strong>{{ $metrics['archived'] }}</strong><p>Archived group records</p></article>
   <article class="stat-card"><span class="stat-label">Active Memberships</span><strong>{{ $metrics['memberships'] }}</strong><p>Private aggregate; no roster access</p></article>
   <article class="stat-card"><span class="stat-label">Pending Invitations</span><strong>{{ $metrics['pending_invites'] }}</strong><p>Invitation state only</p></article>
@@ -31,6 +32,7 @@
         <strong>Circle record found</strong>
         <div class="admin-kv" style="margin-top:12px">
           <div class="kv"><small>State</small><strong>{{ ucfirst($summary['status']) }}</strong></div>
+          <div class="kv"><small>Visibility</small><strong>{{ ucfirst($summary['visibility']) }}</strong></div>
           <div class="kv"><small>Active members</small><strong>{{ $summary['members'] }}</strong></div>
           <div class="kv"><small>Pending invitations</small><strong>{{ $summary['pending'] }}</strong></div>
           <div class="kv"><small>Revision</small><strong>{{ $summary['revision'] }}</strong></div>

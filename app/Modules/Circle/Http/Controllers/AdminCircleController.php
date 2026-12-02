@@ -30,6 +30,7 @@ final class AdminCircleController extends Controller
             'active' => DB::table('circles')->whereNull('archived_at')
                 ->where(fn ($q)=>$q->whereNull('expires_at')
                     ->orWhere('expires_at','>',now()))->count(),
+            'public' => DB::table('circles')->where('visibility','public')->whereNull('archived_at')->where(fn($q)=>$q->whereNull('expires_at')->orWhere('expires_at','>',now()))->count(),
             'archived' => DB::table('circles')->whereNotNull('archived_at')->count(),
             'memberships' => DB::table('circle_members')->whereNull('removed_at')->count(),
             'pending_invites' => DB::table('circle_invites')->where('status','pending')
@@ -38,10 +39,10 @@ final class AdminCircleController extends Controller
         ];
         $summary = null;
         if ($id) {
-            $circle = DB::table('circles')->where('id',$id)->first(['id','archived_at','expires_at','created_at','revision']);
+            $circle = DB::table('circles')->where('id',$id)->first(['id','archived_at','expires_at','created_at','revision','visibility']);
             if ($circle) {
                 $summary = [
-                    'id'=>$circle->id,
+                    'id'=>$circle->id,'visibility'=>$circle->visibility,
                     'status'=>app(\App\Modules\Circle\Services\CircleTemporaryLifecycle::class)->state($circle),
                     'created_at'=>$circle->created_at,'revision'=>$circle->revision,
                     'members'=>DB::table('circle_members')->where('circle_id',$id)->whereNull('removed_at')->count(),
