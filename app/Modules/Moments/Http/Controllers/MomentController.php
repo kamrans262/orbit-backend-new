@@ -159,7 +159,7 @@ final class MomentController extends Controller
             'tagged_user_ids.*'=>['required','uuid','distinct'],
         ]);
         if($d['audience_kind']==='everyone'){
-            abort_unless(config('orbit_moments.public_enabled')===true,403,'Public Moments are not enabled.');
+            abort_unless(\App\Modules\Moments\Services\PublicMomentKeys::enabled(),403,'Public Moments are not enabled.');
             abort_unless(($d['public_consent']??false)===true&&isset($d['public_keys'])&&empty($d['target_ids'])&&empty($d['tagged_user_ids'])&&empty($d['location_consent'])&&empty($d['place_ciphertext']),422,'Explicit public consent is required; location and tags are private.');
         }else abort_if(isset($d['public_keys'])||isset($d['public_consent']),422,'Public keys are not accepted for private content.');
         abort_if(!empty($d['caption_ciphertext'])&&empty($d['caption_key_version']),422);
@@ -263,7 +263,7 @@ final class MomentController extends Controller
     public function publicCapability(Request $r):JsonResponse
     {
         $this->actor($r);
-        return $this->reply(['enabled'=>config('orbit_moments.public_enabled')===true]);
+        return $this->reply(['enabled'=>\App\Modules\Moments\Services\PublicMomentKeys::enabled()]);
     }
 
     public function feed(Request $r,MomentPolicy $policy,?string $circle=null,?string $profile=null):JsonResponse
@@ -273,7 +273,7 @@ final class MomentController extends Controller
             'limit'=>['nullable','integer','min:1','max:30'],'include_public'=>['nullable','boolean'],'public_only'=>['nullable','boolean']]);
         $limit=(int)($d['limit']??20);$limit=min($limit,(int)config('orbit_moments.max_feed_page',30));
         $rail=$r->is('api/v1/moments/rail');
-        $public=!$circle&&config('orbit_moments.public_enabled')===true&&($r->boolean('include_public')||$r->boolean('public_only'));
+        $public=!$circle&&\App\Modules\Moments\Services\PublicMomentKeys::enabled()&&($r->boolean('include_public')||$r->boolean('public_only'));
         $q=DB::table('moments')->where('state','published')->whereNull('deleted_at')
             ->where('view_expires_at','>',now())
             ->where(function($authorized)use($viewer,$public){
