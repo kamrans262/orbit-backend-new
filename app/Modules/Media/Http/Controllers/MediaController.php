@@ -675,6 +675,7 @@ final class MediaController extends Controller
             'target_ids'=>['present','array','max:100'],
             'target_ids.*'=>['uuid'],
             'expires_at'=>['nullable','date','after:now'],
+            'profile_avatar_sync'=>['sometimes','boolean'],
             'key_envelopes'=>['required','array','min:1','max:300'],
             'key_envelopes.*.device_id'=>['required','uuid'],
             'key_envelopes.*.variant'=>['required','in:original,thumbnail,poster,waveform,transcoded'],
@@ -683,6 +684,9 @@ final class MediaController extends Controller
             'key_envelopes.*.wrapped_key_ciphertext'=>['required','string','min:32','max:8192'],
         ]);
         $targets=array_unique($d['target_ids']);$kind=$d['audience_kind'];
+        $profileSync=($d['profile_avatar_sync']??false)===true;
+        if($profileSync)abort_unless($m->purpose==='avatar' && in_array($kind,['only_me','selected_friends'],true)
+            && empty($d['expires_at']) && DB::table('orbit_users')->where('id',$actor)->value('avatar_media_id')===$media,409,'Current avatar changed.');
         $forMessage=$m->purpose==='message';
         $messaging=app(\App\Modules\Messaging\Services\MessagingAccessPolicy::class);
         $recipients=[];
@@ -744,8 +748,15 @@ final class MediaController extends Controller
             return $this->response(['grant_ids'=>$old->pluck('id')->all(),
                 'policy_version'=>$m->policy_version],201);
         }
-        $grantIds=DB::transaction(function()use($media,$actor,$m,$recipients,$kind,$envelopes,$key,$digest,$d):array {
-            $ids=[];$newVersion=$m->policy_version+1;
+        $grantIds=DB::transaction(function()use($media,$actor,$m,$recipients,$kind,$envelopes,$key,$digest,$d,$profileSync,$policy):array {
+            if($profileSync){
+                $owner=DB::table('orbit_users')->where('id',$actor)->lockForUpdate()->first();
+                abort_unless($owner && $owner->avatar_media_id===$media && $owner->status==='active' && $owner->deletion_requested_at===null,409,'Current avatar changed.');
+                if($kind==='selected_friends')foreach(array_keys($recipients) as $recipient)abort_unless($policy->recipientEligible($actor,$recipient,$kind,null),404,'Recipient unavailable.');
+            }
+            $current=DB::table('media_objects')->where('id',$media)->lockForUpdate()->first();
+            abort_unless($current && $current->state==='ready' && $current->deleted_at===null,409,'Media unavailable.');
+            $ids=[];$newVersion=$current->policy_version+1;
             foreach($recipients as $id=>$circle) {
                 if(is_array($circle)) { $id=$circle['user_id']; $circle=$circle['circle_id']; }
                 $g=(string)Str::uuid7();$ids[]=$g;
