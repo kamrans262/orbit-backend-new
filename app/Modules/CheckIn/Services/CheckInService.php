@@ -10,6 +10,15 @@ use Illuminate\Support\Str;
 
 final class CheckInService
 {
+    public const CURRENT_LOCATION_REF = 'current_shared_location';
+
+    public function locationReferenceSupported(): bool
+    {
+        return $this->installed() && config('orbit_check_in.enabled') === true
+            && config('orbit_check_in.location_reference_enabled') === true
+            && app(\App\Modules\Location\Services\LocationPolicy::class)->enabled();
+    }
+
     public const PRESETS = ['home','work','driving','gym','travel','coffee','eating','chill','sleep'];
 
     public function __construct(private readonly CheckInAccessPolicy $policy) {}
@@ -128,35 +137,45 @@ final class CheckInService
         $type = $input['type'];
         $text = $type === 'custom' ? trim($input['text'] ?? '') : null;
         abort_if($type === 'custom' && $text === '', 422, 'Custom Check-In cannot be blank.');
-        // Location is not a bypass into M10: reject all references until verified
-        // by M10 and bound to the chosen audience's live precision consent.
-        abort_if(isset($input['place_ref']) && $input['place_ref'] !== null,
-            422, 'Location attachment is not available.');
+        $placeRef = $input['place_ref'] ?? null;
+        abort_if($placeRef !== null && ($placeRef !== self::CURRENT_LOCATION_REF
+            || !$this->locationReferenceSupported()), 422, 'Location attachment is unavailable.');
+        // The reference only points to the M10 authorized map; never store GPS here.
         $expiry = $this->assertExpiry($input['expires_at'] ?? null);
-        $fingerprint = hash('sha256', json_encode([$type,$text,$scopes,$expiry,null], JSON_UNESCAPED_UNICODE));
+        $fingerprint = hash('sha256', json_encode([$type,$text,$scopes,$expiry,$placeRef], JSON_UNESCAPED_UNICODE));
         $existing = DB::table('checkins')->where('creator_id', $creator)
             ->where('client_id', $input['client_id'])->first();
         if ($existing) {
             abort_unless(hash_equals($existing->payload_hash, $fingerprint), 409,
                 'Client request ID conflict.');
-            return [$this->present($existing, $creator), false];
+            return [$this->present($existing, $creator, true), false];
         }
         $this->assertScope($creator, $scopes);
         $limitKey = 'checkin:send:'.hash('sha256', $creator);
         abort_if(RateLimiter::tooManyAttempts($limitKey,
             max(1, (int) config('orbit_check_in.sender_per_minute', 10))),
             429, 'Too many Check-Ins. Please try again.');
-        $accepted = DB::transaction(function () use ($creator, $input, $type, $text, $scopes, $expiry, $fingerprint): bool {
+        $accepted = DB::transaction(function () use ($creator, $input, $type, $text, $scopes, $expiry, $fingerprint, $placeRef): bool {
             $existing = DB::table('checkins')->where('creator_id', $creator)
                 ->where('client_id', $input['client_id'])->first();
             if ($existing) return false;
             $this->assertScope($creator, $scopes);
             $recipients = $this->snapshot($creator, $scopes);
+            if ($placeRef !== null) {
+                $locations = app(\App\Modules\Location\Services\LocationService::class);
+                abort_unless($locations->hasCheckInLocation($creator, $creator), 422,
+                    'Start an authorized location share in Orbit and refresh your current location first.');
+                if ($scopes[0]['type'] !== 'only_me') {
+                    abort_unless(collect($recipients)->contains(fn ($viewer) =>
+                        $locations->hasCheckInLocation($creator, $viewer)), 422,
+                        'No selected recipient currently has permission to view your shared location.');
+                }
+            }
             $id = (string) Str::uuid();
             $created = DB::table('checkins')->insertOrIgnore([
                 'id' => $id, 'creator_id' => $creator, 'client_id' => $input['client_id'],
                 'payload_hash' => $fingerprint, 'type' => $type, 'text' => $text,
-                'place_ref' => null, 'audience_revision' => 1,
+                'place_ref' => $placeRef, 'audience_revision' => 1,
                 'expires_at' => $expiry, 'created_at' => now(), 'updated_at' => now(),
             ]) === 1;
             if ($created) {
@@ -171,7 +190,7 @@ final class CheckInService
         abort_unless($row && hash_equals($row->payload_hash, $fingerprint), 409,
             'Client request ID conflict.');
         if ($accepted) RateLimiter::hit($limitKey, 60);
-        return [$this->present($row, $creator), $accepted];
+        return [$this->present($row, $creator, true), $accepted];
     }
 
     public function find(string $id, string $viewer): object
@@ -233,7 +252,7 @@ final class CheckInService
                 ->whereNull('revoked_at')->update(['revoked_at' => now()]);
             $this->writeAudience($id, $revision, $scopes, $recipients);
             DB::table('checkins')->where('id', $id)->update([
-                'audience_revision' => $revision, 'updated_at' => now(),
+                'audience_revision' => $revision, 'place_ref' => null, 'updated_at' => now(),
             ]);
             app(\App\Modules\Realtime\Services\RealtimeSessions::class)->signalUsers('check_in',array_unique([$owner,...$recipients]),['kind'=>'check_in','id'=>$id]);
             app(\App\Modules\Realtime\Services\RealtimeSessions::class)->signalUsers('check_in',array_values(array_diff($previous,$recipients,[$owner])),['kind'=>'clear']);
@@ -266,7 +285,7 @@ final class CheckInService
             if ($row->deleted_at !== null) return;
             $previous=app(\App\Modules\Realtime\Services\RealtimeAudience::class)->checkInUsers($id);
             DB::table('checkins')->where('id', $id)->update([
-                'deleted_at' => now(), 'updated_at' => now(),
+                'deleted_at' => now(), 'place_ref' => null, 'updated_at' => now(),
             ]);
             DB::table('checkin_recipients')->where('checkin_id', $id)
                 ->whereNull('revoked_at')->update(['revoked_at' => now()]);
@@ -274,7 +293,7 @@ final class CheckInService
         });
     }
 
-    public function present(object $row, string $viewer): array
+    public function present(object $row, string $viewer, bool $includeLocation = false): array
     {
         $owner = $viewer === $row->creator_id;
         $expired = $row->expires_at !== null && Carbon::parse($row->expires_at)->lte(now());
@@ -293,6 +312,12 @@ final class CheckInService
             'status' => $row->deleted_at !== null ? 'withdrawn' : ($expired ? 'expired' : 'accepted'),
             'place_ref' => null,
         ];
+        if ($includeLocation && $row->place_ref === self::CURRENT_LOCATION_REF
+            && $this->locationReferenceSupported() && $this->policy->canRead($row, $viewer)
+            && app(\App\Modules\Location\Services\LocationService::class)
+                ->hasCheckInLocation((string)$row->creator_id, $viewer)) {
+            $record['place_ref'] = self::CURRENT_LOCATION_REF;
+        }
         if ($owner) {
             $record['client_id'] = (string) $row->client_id;
             $record['audience'] = DB::table('checkin_audience')

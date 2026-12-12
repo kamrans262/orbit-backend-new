@@ -46,7 +46,7 @@ final class CheckInController extends Controller
             'allowed_audiences' => ['only_me','friends','selected_friend','circle'],
             'expires_at_options' => [], // No approved product TTL choices.
             'max_expiry_days' => (int) config('orbit_check_in.max_expiry_days', 30),
-            'location_reference_supported' => false,
+            'location_reference_supported' => $this->checkins->locationReferenceSupported(),
             'delivery_transport' => 'foreground_http',
             'push_available' => false,
             'realtime_available' => false,
@@ -73,8 +73,9 @@ final class CheckInController extends Controller
             'text' => ['required_if:type,custom','prohibited_unless:type,custom','nullable','string',
                 'max:'.(int) config('orbit_check_in.custom_max_characters',160)],
             'expires_at' => ['sometimes','nullable','date','after:now'],
-            // No raw coordinates and no M10 shortcut before a reviewed integration.
-            'place_ref' => ['prohibited'],
+            // Only the explicitly reviewed, server-verified M10 reference.
+            'place_ref' => ['sometimes','nullable',Rule::in([CheckInService::CURRENT_LOCATION_REF])],
+            'latitude' => ['prohibited'], 'longitude' => ['prohibited'],
         ], $this->audienceRules()));
         [$record,$created] = $this->checkins->create($actor,$input);
         return $this->result($record,$created ? 201 : 200);
@@ -99,7 +100,7 @@ final class CheckInController extends Controller
     public function detail(Request $r,string $checkin): JsonResponse
     {
         $actor = $this->actor($r);
-        return $this->result($this->checkins->present($this->checkins->find($checkin,$actor),$actor));
+        return $this->result($this->checkins->present($this->checkins->find($checkin,$actor),$actor,true));
     }
 
     public function audience(Request $r,string $checkin): JsonResponse

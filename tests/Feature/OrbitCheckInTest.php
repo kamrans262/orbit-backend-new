@@ -161,6 +161,39 @@ final class OrbitCheckInTest extends TestCase
         ])->assertStatus(409);
     }
 
+    public function test_check_in_location_reference_uses_current_m10_grant_and_never_coordinates(): void
+    {
+        config(['orbit_location.enabled'=>true,'orbit_check_in.location_reference_enabled'=>true]);
+        [$a,$ta,$device]=$this->person('A');
+        [$b,$tb]=$this->person('B');
+        [$c,$tc]=$this->person('C');
+        $this->friend($a,$b);
+        $this->friend($a,$c);
+        $this->privacy($a,'Friends');
+        DB::table('orbit_user_preferences')->where('user_id',$a->id)->update([
+            'privacy'=>json_encode(['activity_visibility'=>'Friends','ghost_mode_enabled'=>false,
+                'location_sharing_enabled'=>true,'location_activity'=>'Active','location_visibility'=>'Friends']),
+        ]);
+        $this->withToken($ta)->getJson('/api/v1/check-ins/capabilities')->assertOk()
+            ->assertJsonPath('data.location_reference_supported',true);
+        $payload=$this->payload([['type'=>'friends']])+['place_ref'=>'current_shared_location'];
+        $this->withToken($ta)->postJson('/api/v1/check-ins',$payload)->assertUnprocessable();
+        $location=app(\App\Modules\Location\Services\LocationService::class);
+        $location->create($a->id,['audience_type'=>'person','audience_id'=>$b->id,
+            'precision'=>'approximate','duration'=>'one_hour','reviewed'=>true]);
+        $location->ingest($a->id,$device->id,['latitude'=>30.123,'longitude'=>71.456,
+            'accuracy_m'=>20,'observed_at'=>now()->toIso8601String()]);
+        $id=$this->withToken($ta)->postJson('/api/v1/check-ins',$payload)->assertCreated()
+            ->assertJsonPath('data.place_ref','current_shared_location')->json('data.id');
+        $this->withToken($tb)->getJson('/api/v1/check-ins/'.$id)->assertOk()
+            ->assertJsonPath('data.place_ref','current_shared_location')->assertJsonMissingPath('data.latitude');
+        $this->withToken($tc)->getJson('/api/v1/check-ins/'.$id)->assertOk()
+            ->assertJsonPath('data.place_ref',null);
+        $location->revoke($a->id);
+        $this->withToken($tb)->getJson('/api/v1/check-ins/'.$id)->assertOk()
+            ->assertJsonPath('data.place_ref',null);
+    }
+
     public function test_expiry_withdrawal_custom_validation_and_location_refusal(): void
     {
         [$a,$ta]=$this->person('A');

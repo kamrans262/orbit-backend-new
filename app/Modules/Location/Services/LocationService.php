@@ -545,6 +545,38 @@ final class LocationService
         ];
     }
 
+    /** A Check-In links to an already authorized recent M10 position. It does
+     * not create grants, expose coordinates in Check-In JSON or retain history. */
+    public function hasCheckInLocation(string $owner, string $viewer): bool
+    {
+        if (!$this->policy->enabled()) return false;
+        if ($owner === $viewer) {
+            if (!$this->policy->canUpload($owner)) return false;
+        } else {
+            $shares=DB::table('location_shares')->where('owner_id',$owner)
+                ->where('status','active')->whereNull('revoked_at')
+                ->where(fn($q)=>$q->whereNull('expires_at')->orWhere('expires_at','>',now()))
+                ->limit((int)config('orbit_location.max_shares_per_user',60)+1)->get();
+            if (!$shares->contains(fn($share)=>$this->policy->visibleTo($share,$viewer))) return false;
+        }
+        $latest=DB::table('location_latest as l')
+            ->join('devices as d','d.id','=','l.device_id')
+            ->where('l.owner_id',$owner)->where('d.user_id',$owner)
+            ->where('d.trust_state','trusted')->whereNull('d.revoked_at')
+            ->where('l.expires_at','>',now())
+            ->whereExists(fn($sessions)=>$sessions->selectRaw('1')->from('orbit_sessions as os')
+                ->whereColumn('os.device_id','l.device_id')->where('os.user_id',$owner)
+                ->whereNull('os.revoked_at')->where('os.expires_at','>',now()))
+            ->first(['l.observed_at','l.encrypted_payload']);
+        if (!$latest || Carbon::parse($latest->observed_at)->lt(now()->subSeconds(
+            (int)config('orbit_location.latest_ttl_seconds',120)))) return false;
+        try {
+            $point=json_decode(Crypt::decryptString($latest->encrypted_payload),true,512,JSON_THROW_ON_ERROR);
+            return is_array($point) && is_numeric($point['latitude']??null)
+                && is_numeric($point['longitude']??null);
+        } catch (\Throwable) { return false; }
+    }
+
     /** Optional separately scheduled maintenance command; no production cron set here. */
     public function prune(): array
     {
