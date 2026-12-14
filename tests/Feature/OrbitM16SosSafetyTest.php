@@ -186,7 +186,12 @@ final class OrbitM16SosSafetyTest extends TestCase
         $this->assertNotNull($incident->location_ciphertext);
         $this->assertStringNotContainsString('30.2',(string)$incident->location_ciphertext);
         $this->withToken($contactToken)->getJson('/api/v1/sos/incidents/'.$incident->id.'/location')
-            ->assertOk()->assertJsonPath('data.latitude',30.2);
+            ->assertOk()->assertJsonPath('data.latitude',30.2)
+            ->assertJsonPath('data.expires_at',\Illuminate\Support\Carbon::parse(
+                $incident->location_expires_at,'UTC')->utc()->toIso8601String());
+        $this->withToken($token)->getJson('/api/v1/sos/incidents/'.$incident->id.'/location')
+            ->assertOk()->assertJsonPath('data.expires_at',\Illuminate\Support\Carbon::parse(
+                $incident->location_expires_at,'UTC')->utc()->toIso8601String());
         DB::table('blocks')->insert(['blocker_id'=>$contact->id,
             'blocked_id'=>$owner->id,'created_at'=>now()]);
         $this->withToken($contactToken)->getJson('/api/v1/sos/incidents/'.$incident->id)

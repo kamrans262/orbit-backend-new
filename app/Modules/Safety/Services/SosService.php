@@ -230,7 +230,8 @@ final class SosService
         abort_unless(is_array($data),404);
         return ['latitude'=>$data['latitude'],'longitude'=>$data['longitude'],
             'captured_at'=>$data['captured_at'],
-            'expires_at'=>$incident->location_expires_at];
+            // SQL timestamps are UTC; include an explicit offset for clients in any timezone.
+            'expires_at'=>Carbon::parse($incident->location_expires_at,'UTC')->utc()->toIso8601String()];
     }
 
     public function contacts(string $actor): array
