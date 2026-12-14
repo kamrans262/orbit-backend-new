@@ -184,6 +184,8 @@ final class OrbitM16SosSafetyTest extends TestCase
         $this->withToken($token)->postJson('/api/v1/sos/incidents',$data)->assertCreated();
         $incident=DB::table('sos_incidents')->where('client_id',$data['client_id'])->first();
         $this->assertNotNull($incident->location_ciphertext);
+        $this->withToken($contactToken)->getJson('/api/v1/sos/incidents/'.$incident->id)
+            ->assertOk()->assertJsonPath('data.initiator_id',$owner->id);
         $this->assertStringNotContainsString('30.2',(string)$incident->location_ciphertext);
         $this->withToken($contactToken)->getJson('/api/v1/sos/incidents/'.$incident->id.'/location')
             ->assertOk()->assertJsonPath('data.latitude',30.2)

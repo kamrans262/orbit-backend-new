@@ -127,6 +127,8 @@ final class SosService
         if($initiatorName==='')$initiatorName='Orbit contact';
         $result=[
             'initiator_name'=>$initiatorName,
+            // Only returned after the same incident-level authorization as the name.
+            'initiator_id'=>$incident->initiator_id,
             'id'=>$incident->id,'status'=>$incident->status,
             'created_at'=>$incident->created_at,'closed_at'=>$incident->closed_at,
             'revision'=>(int)$incident->revision,
