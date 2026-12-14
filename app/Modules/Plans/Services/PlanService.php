@@ -259,7 +259,7 @@ final class PlanService
         },3);
     }
 
-    public function listing(string $actor,string $tab,int $limit,?string $cursor): array
+    public function listing(string $actor,string $tab,int $limit,?string $cursor,?string $placesProfile=null): array
     {
         $limit=max(1,min((int)config('orbit_plans.page_limit',30),$limit));
         $query=DB::table('plans as p')
@@ -268,6 +268,20 @@ final class PlanService
             })
             ->where(fn($q)=>$q->where('p.organizer_id',$actor)
                 ->orWhereIn('i.state',['invited','joined','declined']));
+        if($placesProfile!==null){
+            // A profile is a filter on the viewer's existing authorized plan list,
+            // not a new grant to another person's plans or attendance history.
+            $social=app(\App\Modules\Social\Services\SocialGraphService::class);
+            if(!$this->policy->active($placesProfile)||
+                ($placesProfile!==$actor&&$social->isBlockedEitherWay($actor,$placesProfile)))
+                return ['items'=>[],'next_cursor'=>null];
+            $query->where('p.status','!=','cancelled')
+                ->where(fn($q)=>$q->whereNotNull('p.place_label')->orWhereNotNull('p.place_lat'))
+                ->where(fn($q)=>$q->where('p.organizer_id',$placesProfile)
+                    ->orWhereExists(fn($x)=>$x->selectRaw('1')->from('plan_invitees as pp')
+                        ->whereColumn('pp.plan_id','p.id')->where('pp.user_id',$placesProfile)
+                        ->where('pp.state','joined')));
+        }
         if($tab==='upcoming')$query->where('p.status','scheduled')->where('p.starts_at','>=',now());
         else $query->where(fn($q)=>$q->where('p.starts_at','<',now())
             ->orWhere('p.status','cancelled'));
@@ -286,7 +300,14 @@ final class PlanService
         $out=[];$last=null;
         foreach($rows as $plan) {
             $last=$plan;
-            if($this->policy->canViewRecord($plan,$actor))$out[]=$this->present($plan,$actor);
+            if($this->policy->canViewRecord($plan,$actor)){
+                if($placesProfile!==null && $plan->organizer_id!==$placesProfile){
+                    $participants=$this->participants($plan,$actor);
+                    if(!collect($participants)->contains(fn($p)=>$p['id']===$placesProfile&&$p['state']==='joined'))
+                        continue;
+                }
+                $out[]=$this->present($plan,$actor);
+            }
             if(count($out)>=$limit)break;
         }
         $more=$last && (count($out)>=$limit || count($rows)>=min(501,$limit*10+1));

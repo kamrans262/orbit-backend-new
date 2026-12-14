@@ -45,11 +45,13 @@ final class PlanController extends Controller
             'tab'=>['sometimes',Rule::in(['upcoming','past'])],
             'limit'=>['sometimes','integer','between:1,30'],
             'cursor'=>['sometimes','string','max:180'],
+            'places_profile_id'=>['sometimes','uuid'],
         ]);
         $result=$this->plans->listing($actor,$args['tab']??'upcoming',
-            (int)($args['limit']??20),$args['cursor']??null);
+            (int)($args['limit']??20),$args['cursor']??null,$args['places_profile_id']??null);
         return $this->json(['data'=>$result['items'],'meta'=>[
             'next_cursor'=>$result['next_cursor'],
+            'places_profile_id'=>$args['places_profile_id']??null,
         ]]);
     }
 
