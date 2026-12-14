@@ -92,6 +92,31 @@ final class OrbitM15PlansTest extends TestCase
         $this->withToken($visitorToken)->getJson('/api/v1/plans/discover')->assertOk()->assertJsonCount(0,'data');
     }
 
+    public function test_profile_places_filter_preserves_plan_and_participant_authorization(): void
+    {
+        [$owner,,$token]=$this->principal();
+        [$guest,,$guestToken]=$this->principal();
+        [$outsider,,$outsiderToken]=$this->principal();
+        $this->friend($owner->id,$guest->id);
+        $id=$this->withToken($token)->postJson('/api/v1/plans',$this->sample([$guest->id]))
+            ->assertCreated()->json('data.id');
+        $this->withToken($token)->postJson('/api/v1/plans',$this->sample())->assertCreated();
+        $prefix='/api/v1/plans?places_profile_id=';
+        $this->withToken($guestToken)->getJson($prefix.$owner->id)
+            ->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.id',$id)
+            ->assertJsonPath('meta.places_profile_id',$owner->id);
+        $this->withToken($outsiderToken)->getJson($prefix.$owner->id)
+            ->assertOk()->assertJsonCount(0,'data');
+        $this->withToken($token)->getJson($prefix.$guest->id)
+            ->assertOk()->assertJsonCount(0,'data');
+        $this->withToken($guestToken)->postJson('/api/v1/plans/'.$id.'/rsvp',['state'=>'joined'])->assertOk();
+        $this->withToken($token)->getJson($prefix.$guest->id)
+            ->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.id',$id);
+        DB::table('blocks')->insert(['blocker_id'=>$guest->id,'blocked_id'=>$owner->id,'created_at'=>now()]);
+        $this->withToken($guestToken)->getJson($prefix.$owner->id)
+            ->assertOk()->assertJsonCount(0,'data');
+    }
+
     public function test_create_idempotency_rsvp_cancel_and_access_scope(): void
     {
         [$organizer,$device,$token]=$this->principal();
