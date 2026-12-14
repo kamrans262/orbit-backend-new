@@ -50,8 +50,8 @@ final class LocationPolicy
         if ($p['ghost'] || !$p['sharing'] || $p['activity']==='Off') return false;
         return match($audienceType) {
             'everyone' => $p['visibility']==='Everyone',
-            'circle' => $p['visibility']==='My Circle',
-            'person' => in_array($p['visibility'],['Friends','Selected People'],true),
+            'circle' => in_array($p['visibility'],['My Circle','Everyone'],true),
+            'person' => in_array($p['visibility'],['Friends','Selected People','Everyone'],true),
             default => false,
         };
     }

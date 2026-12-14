@@ -74,6 +74,22 @@ final class OrbitM10LocationTest extends TestCase
         ])->assertAccepted()->assertJsonPath('data.realtime_available',false);
     }
 
+    public function test_everyone_setting_allows_reviewed_private_friend_share_without_public_disclosure(): void
+    {
+        [$owner,$token]=$this->person('privateowner');
+        [$friend,$friendToken]=$this->person('privatefriend');
+        [$stranger,$strangerToken]=$this->person('privatestranger');
+        $this->privacy($owner->id,'Everyone');
+        $this->friend($owner->id,$friend->id);
+        $this->share($token,'person',$friend->id);
+        $this->sample($token);
+        $this->withToken($friendToken)->getJson('/api/v1/location/map')->assertOk()->assertJsonCount(1,'data.markers');
+        $this->withToken($strangerToken)->getJson('/api/v1/location/map')->assertOk()->assertJsonCount(0,'data.markers');
+        $this->assertDatabaseMissing('location_shares',['owner_id'=>$owner->id,'audience_type'=>'everyone']);
+        $this->privacy($owner->id,'Everyone',true);
+        $this->withToken($friendToken)->getJson('/api/v1/location/map')->assertOk()->assertJsonCount(0,'data.markers');
+    }
+
     public function test_everyone_requires_review_expiry_and_approximation_and_honors_block(): void
     {
         [$owner,$ownerToken]=$this->person('everyoneowner');

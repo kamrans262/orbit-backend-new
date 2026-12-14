@@ -76,7 +76,7 @@ final class CircleAccessPolicy
         ];
         $audience = $privacy[$audiences[$capability]] ?? 'Nobody';
         if ($audience !== 'My Circle' && !($audience === 'Everyone' &&
-            in_array($capability, ['presence','check_in','plans','status','ping','message'], true))) return false;
+            in_array($capability, ['location','presence','check_in','plans','status','ping','message'], true))) return false;
         if ($capability === 'presence' && ($privacy['ghost_mode_enabled'] ?? true) !== false) return false;
         if($capability==='location') {
             if(($privacy['ghost_mode_enabled']??true)!==false ||
