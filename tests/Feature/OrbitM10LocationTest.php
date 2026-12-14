@@ -90,6 +90,29 @@ final class OrbitM10LocationTest extends TestCase
         $this->withToken($friendToken)->getJson('/api/v1/location/map')->assertOk()->assertJsonCount(0,'data.markers');
     }
 
+    public function test_everyone_allows_explicit_circle_share_without_public_grant(): void
+    {
+        [$owner,$token]=$this->person('circleownerall');
+        [$member,$memberToken]=$this->person('circlememberall');
+        [$other,$otherToken]=$this->person('circleoutsider');
+        $circle=$this->withToken($token)->postJson('/api/v1/circles',['name'=>'Private Location'])
+            ->assertCreated()->json('data.id');
+        DB::table('circle_members')->insert([
+            'circle_id'=>$circle,'user_id'=>$member->id,'role'=>'member',
+            'joined_at'=>now(),'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $this->privacy($owner->id,'Everyone');
+        $id=$this->share($token,'circle',$circle);
+        $this->sample($token);
+        $this->withToken($memberToken)->getJson('/api/v1/location/map?circle_id='.$circle)
+            ->assertOk()->assertJsonCount(1,'data.markers');
+        $this->withToken($otherToken)->getJson('/api/v1/location/map')->assertOk()->assertJsonCount(0,'data.markers');
+        $this->assertDatabaseMissing('location_shares',['owner_id'=>$owner->id,'audience_type'=>'everyone']);
+        $this->withToken($token)->deleteJson("/api/v1/me/location/shares/$id")->assertOk();
+        $this->withToken($memberToken)->getJson('/api/v1/location/map?circle_id='.$circle)
+            ->assertOk()->assertJsonCount(0,'data.markers');
+    }
+
     public function test_everyone_requires_review_expiry_and_approximation_and_honors_block(): void
     {
         [$owner,$ownerToken]=$this->person('everyoneowner');
