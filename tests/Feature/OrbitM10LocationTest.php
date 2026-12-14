@@ -74,6 +74,27 @@ final class OrbitM10LocationTest extends TestCase
         ])->assertAccepted()->assertJsonPath('data.realtime_available',false);
     }
 
+    public function test_chat_preview_is_conversation_scoped_approximate_and_revocable(): void
+    {
+        [$owner,$token]=$this->person('chatowner');
+        [$friend,$friendToken]=$this->person('chatfriend');
+        [$other,$otherToken]=$this->person('chatother');
+        $this->privacy($owner->id);
+        $this->friend($owner->id,$friend->id);
+        $this->friend($owner->id,$other->id);
+        $id=$this->share($token,'person',$friend->id,'precise');
+        $this->sample($token);
+        $base='/api/v1/location/map?chat_sender_id='.$owner->id.'&chat_peer_id=';
+        $this->withToken($token)->getJson($base.$friend->id)->assertOk()
+            ->assertJsonCount(1,'data.markers')->assertJsonPath('data.markers.0.precision','approximate');
+        $this->withToken($friendToken)->getJson($base.$owner->id)->assertOk()
+            ->assertJsonCount(1,'data.markers')->assertJsonPath('data.markers.0.precision','approximate');
+        $this->withToken($otherToken)->getJson($base.$owner->id)->assertOk()->assertJsonCount(0,'data.markers');
+        $this->withToken($token)->getJson($base.$other->id)->assertOk()->assertJsonCount(0,'data.markers');
+        $this->withToken($token)->deleteJson("/api/v1/me/location/shares/$id")->assertOk();
+        $this->withToken($friendToken)->getJson($base.$owner->id)->assertOk()->assertJsonCount(0,'data.markers');
+    }
+
     public function test_everyone_setting_allows_reviewed_private_friend_share_without_public_disclosure(): void
     {
         [$owner,$token]=$this->person('privateowner');

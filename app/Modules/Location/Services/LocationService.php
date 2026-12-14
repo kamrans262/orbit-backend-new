@@ -411,6 +411,73 @@ final class LocationService
             'limited'=>$rows->count()>$limit||count($items)>20];
     }
 
+    /**
+     * Chat card uses only the sender's current approximate projection for the
+     * actual conversation. No global map, coordinates in chat history, or new grant.
+     */
+    public function chatPreview(string $viewer,string $sender,?string $circle,?string $peer): array
+    {
+        $this->ready($viewer);
+        $empty=fn()=>['markers'=>[],'server_time'=>now()->toIso8601String(),
+            'realtime_available'=>false,'live_claimed'=>false];
+        $query=DB::table('location_shares')->where('owner_id',$sender)
+            ->where('status','active')->whereNull('revoked_at')
+            ->where(fn($q)=>$q->whereNull('expires_at')->orWhere('expires_at','>',now()));
+        if($circle!==null){
+            if($peer!==null || !app(\App\Modules\Circle\Services\CircleAccessPolicy::class)
+                ->isMember($circle,$viewer))return $empty();
+            $query->where('audience_type','circle')->where('audience_id',$circle);
+        }else{
+            if($peer===null || $peer===$viewer || !in_array($sender,[$viewer,$peer],true))return $empty();
+            $query->where('audience_type','person')
+                ->where('audience_id',$sender===$viewer?$peer:$viewer);
+        }
+        $share=$query->orderByDesc('created_at')->first();
+        if(!$share)return $empty();
+        if($sender!==$viewer){
+            if(!$this->policy->visibleTo($share,$viewer))return $empty();
+        }else{
+            // Sender may see only their own still-active, permitted share.
+            if(!$this->policy->active($share)||!$this->policy->mayCreate($sender,
+                (string)$share->audience_type,(string)$share->audience_id))return $empty();
+            if($circle!==null){
+                $grant=DB::table('circle_permissions')->where('circle_id',$circle)
+                    ->where('scope_key','user:'.$sender)->where('permission_key','location')
+                    ->where('subject_user_id',$sender)->first();
+                if(!$grant||!app(\App\Modules\Circle\Services\CircleConsentPolicy::class)
+                    ->consentCurrentlyValid($grant,'location'))return $empty();
+            }
+        }
+        $latest=DB::table('location_latest as l')->join('devices as d','d.id','=','l.device_id')
+            ->where('l.owner_id',$sender)->where('d.user_id',$sender)
+            ->where('d.trust_state','trusted')->whereNull('d.revoked_at')->where('l.expires_at','>',now())
+            ->whereExists(fn($q)=>$q->selectRaw('1')->from('orbit_sessions as os')
+                ->whereColumn('os.device_id','l.device_id')->where('os.user_id',$sender)
+                ->whereNull('os.revoked_at')->where('os.expires_at','>',now()))
+            ->first(['l.encrypted_payload','l.observed_at']);
+        if(!$latest)return $empty();
+        try{
+            $position=json_decode(Crypt::decryptString($latest->encrypted_payload),true,512,JSON_THROW_ON_ERROR);
+            if(!is_array($position)||!is_numeric($position['latitude']??null)
+                ||!is_numeric($position['longitude']??null))return $empty();
+        }catch(\Throwable){return $empty();}
+        $age=max(0,-now()->diffInSeconds(Carbon::parse($latest->observed_at),false));
+        $ttl=min(120,(int)config('orbit_location.latest_ttl_seconds',120));
+        if($age>=$ttl)return $empty();
+        $remaining=$ttl-$age;
+        if($share->expires_at!==null)$remaining=min($remaining,
+            max(0,now()->diffInSeconds(Carbon::parse($share->expires_at),false)));
+        if($remaining<=0)return $empty();
+        // Always approximate even if a separate share permits precision.
+        return ['markers'=>[['user_id'=>$sender,
+            'latitude'=>$this->coarse((float)$position['latitude']),
+            'longitude'=>$this->coarse((float)$position['longitude']),
+            'precision'=>'approximate','observed_at'=>Carbon::parse($latest->observed_at)->toIso8601String(),
+            'age_seconds'=>(int)$age,'state'=>$age<=(int)config('orbit_location.fresh_seconds',30)?'updated':'paused']],
+            'preview_ttl_seconds'=>(int)min(20,$remaining),
+            'server_time'=>now()->toIso8601String(),'realtime_available'=>false,'live_claimed'=>false];
+    }
+
     /** Viewer-scoped bounded projection. Never return owner history or false LIVE labels. */
     public function map(string $viewer,?string $circleId=null,?string $viewerDevice=null): array
     {

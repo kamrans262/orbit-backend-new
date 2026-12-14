@@ -129,7 +129,13 @@ final class LocationController extends Controller
     public function map(Request $r,LocationService $location): JsonResponse
     {
         [$user,$device]=$this->who($r);
-        $d=$r->validate(['circle_id'=>['sometimes','nullable','uuid']]);
+        $d=$r->validate(['circle_id'=>['sometimes','nullable','uuid'],
+            'chat_sender_id'=>['sometimes','required','uuid'],
+            'chat_peer_id'=>['sometimes','nullable','uuid']]);
+        if(isset($d['chat_sender_id'])){
+            return $this->result($location->chatPreview($user,$d['chat_sender_id'],
+                $d['circle_id']??null,$d['chat_peer_id']??null));
+        }
         return $this->result($location->map($user,$d['circle_id']??null,$device));
     }
 }
