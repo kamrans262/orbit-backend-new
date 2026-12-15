@@ -12,6 +12,8 @@ final class ProfileAvatarAccess
 {
     public function reference(string $subject,string $viewer,string $device): ?string
     {
+        $photos=app(\App\Modules\Profile\Services\ProfilePhotoService::class);
+        if($photos->ownReference($subject)!==null)return $photos->reference($subject,$viewer);
         if(config('orbit_media.enabled')!==true)return null;
         $id=OrbitUser::query()->whereKey($subject)->where('status','active')
             ->whereNull('deletion_requested_at')->value('avatar_media_id');
