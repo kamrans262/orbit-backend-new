@@ -93,6 +93,39 @@ final class OrbitProfileSettingsTest extends TestCase
         $this->assertNotSame('exposed', OrbitUser::findOrFail($session['user']['id'])->password_hash);
     }
 
+    public function test_https_profile_photo_is_current_owner_or_friend_only_without_media_envelopes(): void
+    {
+        if (!function_exists('imagecreatetruecolor')) $this->markTestSkipped('GD is required for profile photo normalization.');
+        $owner=$this->signIn('photo-https-owner@example.test');
+        $friend=$this->signIn('photo-https-friend@example.test');
+        $ownerId=$owner['user']['id'];$friendId=$friend['user']['id'];
+        $image=imagecreatetruecolor(32,32);
+        ob_start();imagejpeg($image);$bytes=ob_get_clean();imagedestroy($image);
+        $data=['display_name'=>'Photo Owner','username'=>'photo.https.owner',
+            'profile_photo_base64'=>base64_encode($bytes)];
+        config()->set('orbit_media.enabled',false);
+        $result=$this->withToken($owner['access_token'])->patchJson('/api/v1/me/profile',$data)
+            ->assertOk()->assertJsonPath('data.avatar_transport','https')->json('data');
+        $id=$result['avatar_media_id'];$path='/api/v1/profile-photos/'.$id;
+        $this->assertDatabaseHas('profile_photos',['id'=>$id,'user_id'=>$ownerId]);
+        $this->assertDatabaseMissing('media_objects',['id'=>$id]);
+        $this->getJson($path)->assertOk()->assertJsonPath('data.id',$id)->assertJsonPath('data.mime','image/jpeg');
+        $this->withToken('invalid.token')->getJson($path)->assertUnauthorized();
+        $this->withToken($friend['access_token'])->getJson($path)->assertNotFound();
+        $pair=[$ownerId,$friendId];sort($pair,SORT_STRING);
+        DB::table('friendships')->insert(['user_low_id'=>$pair[0],'user_high_id'=>$pair[1],'created_at'=>now()]);
+        $this->getJson($path)->assertOk();
+        $this->assertSame($id,app(\App\Modules\Media\Services\ProfileAvatarAccess::class)
+            ->reference($ownerId,$friendId,$friend['device']['id']));
+        DB::table('blocks')->insert(['blocker_id'=>$ownerId,'blocked_id'=>$friendId,'reason_code'=>null,'created_at'=>now()]);
+        $this->getJson($path)->assertNotFound();
+        $updated=$this->withToken($owner['access_token'])->patchJson('/api/v1/me/profile',$data)->assertOk()->json('data.avatar_media_id');
+        $this->assertNotSame($id,$updated);
+        $this->getJson($path)->assertNotFound();
+        $this->getJson('/api/v1/profile-photos/'.$updated)->assertOk();
+        $this->patchJson('/api/v1/me/profile',[...$data,'profile_photo_base64'=>base64_encode('invalid')])->assertUnprocessable();
+    }
+
     public function test_avatar_requires_private_ready_owner_media_and_an_active_device_envelope(): void
     {
         $session=$this->signIn('avatar-owner@example.test');
