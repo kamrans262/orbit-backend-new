@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\OrbitUser;
 use App\Modules\Identity\Services\TokenService;
 use App\Modules\Media\Services\MediaReferenceService;
+use App\Modules\Profile\Services\ProfilePhotoService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -47,13 +48,21 @@ final class ProfileSettingsController extends Controller
         $avatar = config('orbit_media.enabled') === true
             && Schema::hasColumn('orbit_users', 'avatar_media_id')
                 ? $user->avatar_media_id : null;
+        $photo=app(ProfilePhotoService::class)->ownReference((string)$user->id);
+        if($photo!==null)$avatar=$photo;
         // Owner-only verified login contacts; never include these in social previews.
         $identities=$user->identities()->whereNotNull('verified_at')->orderBy('created_at')->get(['email_norm','phone_e164']);
         return $this->respond(['id' => $user->id, 'display_name' => $user->display_name,
             'username' => $user->username, 'bio' => $user->bio,
             'verified_emails'=>$identities->pluck('email_norm')->filter()->unique()->values()->all(),
             'verified_phone_numbers'=>$identities->pluck('phone_e164')->filter()->unique()->values()->all(),
-            'avatar_media_id' => $avatar, ...$this->profileCounts((string) $user->id)]);
+            'avatar_media_id' => $avatar, 'avatar_transport'=>$photo!==null?'https':'encrypted', ...$this->profileCounts((string) $user->id)]);
+    }
+
+    public function photo(Request $request,string $photo,ProfilePhotoService $photos): JsonResponse
+    {
+        $viewer=$this->user($request);
+        return $this->respond(['id'=>$photo,'image_base64'=>$photos->read($photo,(string)$viewer->id),'mime'=>'image/jpeg']);
     }
 
     /** Owner-only counts; never enumerate other users' private activity. */
@@ -99,11 +108,15 @@ final class ProfileSettingsController extends Controller
             'bio' => ['sometimes', 'nullable', 'string', 'max:280'],
             // Opaque M6 media UUID only; never accept a path, base64 body or URL.
             'avatar_media_id' => ['sometimes', 'nullable', 'uuid'],
+            'profile_photo_base64' => ['sometimes','required','string','max:350000','prohibits:avatar_media_id'],
         ]);
-        $hasAvatar = array_key_exists('avatar_media_id', $data);
-        $avatar = $hasAvatar ? $data['avatar_media_id'] : null;
+        $photos=app(ProfilePhotoService::class);
+        $newPhoto=isset($data['profile_photo_base64'])?$photos->normalize($data['profile_photo_base64']):null;
+        unset($data['profile_photo_base64']);
+        $hasAvatar = array_key_exists('avatar_media_id', $data)||$newPhoto!==null;
+        $avatar = $data['avatar_media_id'] ?? null;
         unset($data['avatar_media_id']);
-        if ($hasAvatar) {
+        if ($hasAvatar && $newPhoto===null) {
             abort_unless(config('orbit_media.enabled') === true
                 && Schema::hasColumn('orbit_users','avatar_media_id'),503,
                 'Private profile media is not enabled.');
@@ -129,12 +142,15 @@ final class ProfileSettingsController extends Controller
         }
         $data['username'] = strtolower($data['username']);
         $session = $request->attributes->get('orbit_session');
-        DB::transaction(function () use ($user,$session,$data,$hasAvatar,$avatar,$references): void {
+        DB::transaction(function () use ($user,$session,$data,$hasAvatar,$avatar,$references,$photos,$newPhoto): void {
             $locked = OrbitUser::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
             $locked->fill($data);
             $changedFields = array_intersect(array_keys($locked->getDirty()),
                 ['display_name','username','bio']);
             $oldAvatar = $hasAvatar ? $locked->avatar_media_id : null;
+            $oldPhoto=$hasAvatar?$photos->ownReference((string)$locked->id):null;
+            if($newPhoto!==null)$photos->replace((string)$locked->id,$newPhoto);
+            elseif($hasAvatar)$photos->remove((string)$locked->id);
             if ($hasAvatar && $avatar !== $oldAvatar) {
                 if ($avatar !== null) {
                     $references->attach($avatar,$locked->id,'avatar',$locked->id);
@@ -142,8 +158,8 @@ final class ProfileSettingsController extends Controller
                 $locked->avatar_media_id = $avatar;
             }
             $locked->save();
-            if ($hasAvatar && $avatar !== $oldAvatar) {
-                if ($oldAvatar !== null) {
+            if ($hasAvatar && ($avatar !== $oldAvatar || $newPhoto!==null || $oldPhoto!==null)) {
+                if ($oldAvatar !== null && $avatar!==$oldAvatar) {
                     $references->release($oldAvatar,$locked->id,'avatar',$locked->id);
                     $oldGrants=DB::table('media_audience_grants')->where('media_id',$oldAvatar)->where('issuer_user_id',$locked->id)
                         ->where('recipient_user_id','<>',$locked->id)->whereNull('revoked_at')->pluck('id');
