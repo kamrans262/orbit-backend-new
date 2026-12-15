@@ -577,7 +577,8 @@ final class LocationService
             if ($subject) {
                 $point['display_name']=(string)$subject->display_name;
                 $photo=app(\App\Modules\Profile\Services\ProfilePhotoService::class)->reference($id,$viewer);
-                if($photo!==null){$point['avatar_media_id']=$photo;}
+                if($photo!==null && $share->audience_type==='person'
+                    && $share->audience_id===$viewer && ($share->avatar_media_id??null)===$photo){$point['avatar_media_id']=$photo;}
                 elseif ($viewerDevice && $share->audience_type==='person'
                     && config('orbit_media.enabled') === true
                     && \Illuminate\Support\Facades\Schema::hasColumn('location_shares','avatar_grant_id')
