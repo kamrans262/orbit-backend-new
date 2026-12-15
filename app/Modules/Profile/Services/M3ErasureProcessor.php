@@ -17,7 +17,7 @@ use DomainException;
 final class M3ErasureProcessor
 {
     private const KNOWN_USER_FK_TABLES = [
-        'user_identities', 'devices', 'orbit_sessions', 'orbit_user_preferences',
+        'user_identities', 'devices', 'orbit_sessions', 'orbit_user_preferences', 'profile_photos',
         'orbit_account_deletion_requests', 'orbit_data_retention_holds',
         'friend_requests', 'friendships', 'blocks', 'social_graph_revisions',
         'social_discovery_settings', 'social_friend_invites', 'social_contact_lookup_quotas',
