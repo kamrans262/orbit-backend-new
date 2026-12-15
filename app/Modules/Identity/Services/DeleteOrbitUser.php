@@ -121,12 +121,15 @@ final class DeleteOrbitUser
                 ? DB::table('orbit_social_favorites')->where(function($q)use($userId){
                     $q->where('user_id',$userId)->orWhere(fn($t)=>$t->where('kind','person')->where('target_id',$userId));
                 })->delete():0;
+            $removedPhotos=Schema::hasTable('profile_photos')
+                ? DB::table('profile_photos')->where('user_id',$userId)->delete():0;
             $user->delete();
 
             // Preserve the immutable audit chain without retaining the deleted
             // user's raw UUID or verified contact information in this new entry.
             $summary = [
                 'identities' => $removedIdentities, 'devices' => $removedDevices,
+                'profile_photos' => $removedPhotos,
                 'sessions' => $removedSessions, 'refresh_history' => $removedHistory,
                 'otp_challenges' => $removedChallenges, 'identity_events' => $removedEvents,
                 'friend_requests' => $socialRequests, 'friendships' => $socialFriends,
