@@ -98,8 +98,8 @@ final class MomentController extends Controller
         $author=DB::table('orbit_users')->where('id',$m->creator_id)
             ->where('status','active')->whereNull('deletion_requested_at')
             ->first(['display_name','avatar_media_id']);
-        $avatar=null;
-        if($author?->avatar_media_id){
+        $avatar=app(\App\Modules\Profile\Services\ProfilePhotoService::class)->reference((string)$m->creator_id,$viewer);
+        if($avatar===null && $author?->avatar_media_id){
             $candidate=DB::table('media_objects')->where('id',$author->avatar_media_id)
                 ->where('owner_user_id',$m->creator_id)->where('purpose','avatar')->first();
             if($candidate && app(\App\Modules\Media\Services\MediaPolicy::class)->canRead($candidate,$viewer)){
