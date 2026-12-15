@@ -50,7 +50,15 @@ final class ProfileAvatarAccess
                 ->where(fn($q)=>$q->whereNull('g.expires_at')->orWhere('g.expires_at','>',now()))->exists();
             abort_unless($authorized,404,'Avatar unavailable.');
         }else{
-            abort_unless($this->reference($owner,$owner,$device)===$media,404,'Current avatar unavailable.');
+            // Distinguish recovery of the current owner's own photo from
+            // a missing/foreign media object. Never grant access without an envelope.
+            $current=OrbitUser::query()->whereKey($owner)->where('status','active')
+                ->whereNull('deletion_requested_at')->value('avatar_media_id');
+            abort_unless($current===$media,404,'Current avatar unavailable.');
+            $object=DB::table('media_objects')->where('id',$media)->where('owner_user_id',$owner)
+                ->where('purpose','avatar')->where('kind','image')->first();
+            abort_unless($object&&app(MediaPolicy::class)->canRead($object,$owner),404,'Current avatar unavailable.');
+            abort_unless($this->reference($owner,$owner,$device)===$media,404,'Current device has no avatar key.');
         }
         $friends=DB::table('friendships')->where(fn($q)=>$q->where('user_low_id',$owner)->orWhere('user_high_id',$owner))->get();
         $eligible=[$owner];
