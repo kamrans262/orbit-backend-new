@@ -47,8 +47,12 @@ final class ProfileSettingsController extends Controller
         $avatar = config('orbit_media.enabled') === true
             && Schema::hasColumn('orbit_users', 'avatar_media_id')
                 ? $user->avatar_media_id : null;
+        // Owner-only verified login contacts; never include these in social previews.
+        $identities=$user->identities()->whereNotNull('verified_at')->orderBy('created_at')->get(['email_norm','phone_e164']);
         return $this->respond(['id' => $user->id, 'display_name' => $user->display_name,
             'username' => $user->username, 'bio' => $user->bio,
+            'verified_emails'=>$identities->pluck('email_norm')->filter()->unique()->values()->all(),
+            'verified_phone_numbers'=>$identities->pluck('phone_e164')->filter()->unique()->values()->all(),
             'avatar_media_id' => $avatar, ...$this->profileCounts((string) $user->id)]);
     }
 
