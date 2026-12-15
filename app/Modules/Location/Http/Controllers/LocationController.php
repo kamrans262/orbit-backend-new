@@ -70,7 +70,9 @@ final class LocationController extends Controller
     {
         [$owner]=$this->who($r);
         $d=$r->validate(['media_id'=>['required','uuid'],
-            'grant_id'=>['required','uuid']]);
+            'transport'=>['sometimes','in:https,encrypted'],
+            'grant_id'=>['required_unless:transport,https','prohibited_if:transport,https','uuid']]);
+        if(($d['transport']??'encrypted')==='https')return $this->result($avatars->attachProfilePhoto($owner,$share,$d['media_id']));
         return $this->result($avatars->attach($owner,$share,
             $d['media_id'],$d['grant_id']));
     }
