@@ -437,6 +437,7 @@ Route::prefix('v1')->group(function (): void {
         Route::get('/me/deletion-status', [IdentityController::class, 'deletionStatus']);
         Route::post('/me/deletion-cancel', [IdentityController::class, 'cancelDeletion'])->middleware('throttle:orbit-route-30');
         Route::get('/me', [IdentityController::class, 'me']);
+        Route::get('/profile-photos/{photo}', [ProfileSettingsController::class, 'photo'])->whereUuid('photo')->middleware('throttle:orbit-route-60');
         Route::get('/me/profile', [ProfileSettingsController::class, 'show']);
         Route::patch('/me/profile', [ProfileSettingsController::class, 'update']);
         Route::get('/me/preferences/notifications', [ProfileSettingsController::class, 'notifications']);
