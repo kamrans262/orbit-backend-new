@@ -55,10 +55,34 @@ final class LocationAvatarGrantService
         },3);
     }
 
+    /** Preserve the reviewed per-share photo consent without creating an E2EE envelope. */
+    public function attachProfilePhoto(string $owner,string $shareId,string $photoId): array
+    {
+        abort_unless(config('orbit_location.enabled')===true,404);
+        abort_unless(Schema::hasColumn('location_shares','avatar_media_id')
+            && Schema::hasColumn('location_shares','avatar_grant_id'),503);
+        return DB::transaction(function()use($owner,$shareId,$photoId): array{
+            $share=DB::table('location_shares')->where('id',$shareId)
+                ->where('owner_id',$owner)->where('audience_type','person')->lockForUpdate()->first();
+            abort_unless($share && $share->status==='active' && $share->revoked_at===null
+                && ($share->expires_at===null || $share->expires_at>now())
+                && app(LocationPolicy::class)->mayCreate($owner,'person',$share->audience_id),
+                403,'Location sharing is not authorized.');
+            $photos=app(\App\Modules\Profile\Services\ProfilePhotoService::class);
+            abort_unless($photos->reference($owner,$share->audience_id)===$photoId,404,'Current profile photo unavailable.');
+            if($share->avatar_grant_id)$this->revokeFor($share);
+            DB::table('location_shares')->where('id',$shareId)->update([
+                'avatar_media_id'=>$photoId,'avatar_grant_id'=>null,'updated_at'=>now(),
+            ]);
+            return ['avatar_shared'=>true];
+        },3);
+    }
+
     public function revokeFor(object $share): void
     {
         if(!Schema::hasColumn('location_shares','avatar_grant_id') ||
-            !$share->avatar_grant_id)return;
+            !Schema::hasColumn('location_shares','avatar_media_id'))return;
+        if(!empty($share->avatar_grant_id)){
         DB::table('media_audience_grants')
             ->where('id',$share->avatar_grant_id)
             ->where('media_id',$share->avatar_media_id)
@@ -67,6 +91,8 @@ final class LocationAvatarGrantService
         DB::table('media_device_key_envelopes')
             ->where('grant_id',$share->avatar_grant_id)
             ->update(['revoked_at'=>now(),'updated_at'=>now()]);
+        }
+        if(empty($share->avatar_media_id)&&empty($share->avatar_grant_id))return;
         DB::table('location_shares')->where('id',$share->id)->update([
             'avatar_grant_id'=>null,'avatar_media_id'=>null,'updated_at'=>now(),
         ]);
