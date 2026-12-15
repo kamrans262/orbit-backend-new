@@ -4,6 +4,7 @@ namespace App\Modules\Media\Services;
 
 use App\Models\OrbitUser;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use App\Modules\Social\Services\SocialGraphService;
 
 /** Current, device-authorized profile photos only. No plaintext or public URL. */
@@ -67,10 +68,13 @@ final class ProfileAvatarAccess
             $other=$friend->user_low_id===$owner?$friend->user_high_id:$friend->user_low_id;
             if($policy->recipientEligible($owner,$other,'selected_friends',null))$eligible[]=$other;
         }
+        // The location-avatar extension is optional on staged deployments.
+        // Do not reference its column before the migration is applied.
+        $hasLocationAvatar=Schema::hasTable('location_shares') && Schema::hasColumn('location_shares','avatar_grant_id');
         $devices=DB::table('devices')->whereIn('user_id',$eligible)
             ->where('trust_state','trusted')->whereNotNull('approved_at')
             ->whereNull('revoked_at')->whereNotNull('public_key')
-            ->whereNotExists(function($q)use($media,$owner){
+            ->whereNotExists(function($q)use($media,$owner,$hasLocationAvatar){
                 $q->selectRaw('1')->from('media_device_key_envelopes as e')
                     ->join('media_audience_grants as g','g.id','=','e.grant_id')
                     ->whereColumn('e.recipient_device_id','devices.id')
@@ -79,8 +83,8 @@ final class ProfileAvatarAccess
                     ->where('g.issuer_user_id',$owner)->where('e.variant','original')
                     ->whereNull('e.revoked_at')->whereNull('g.revoked_at')->whereNull('g.expires_at')
                     ->whereIn('g.audience_kind',['only_me','selected_friends','accepted_friends'])
-                    ->whereNotExists(fn($l)=>$l->selectRaw('1')->from('location_shares as s')
-                        ->whereColumn('s.avatar_grant_id','g.id'));
+                    ->when($hasLocationAvatar,fn($grants)=>$grants->whereNotExists(fn($l)=>$l->selectRaw('1')->from('location_shares as s')
+                        ->whereColumn('s.avatar_grant_id','g.id')));
             })->orderBy('id')->limit(101)->get(['id','user_id','public_key']);
         $more=$devices->count()>100;
         $rows=[];
