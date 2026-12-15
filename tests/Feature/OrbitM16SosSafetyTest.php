@@ -168,6 +168,17 @@ final class OrbitM16SosSafetyTest extends TestCase
         $this->withToken($ta)->getJson('/api/v1/sos/incidents/'.$incident)->assertNotFound();
     }
 
+    public function test_sos_reports_push_unavailable_without_fabricating_delivery(): void
+    {
+        [$owner,,$token]=$this->principal();
+        [$contact,,$contactToken]=$this->principal();
+        $this->trusted($owner->id,$contact->id,$token,$contactToken);
+        $this->withToken($token)->postJson('/api/v1/sos/incidents',$this->payload())
+            ->assertCreated()->assertJsonPath('data.push_delivery_state','unavailable')
+            ->assertJsonPath('data.push_provider_accepted_jobs',0)
+            ->assertJsonPath('data.in_app_available_for_eligible_responders',true);
+    }
+
     public function test_explicit_fresh_encrypted_location_and_immediate_revocation(): void
     {
         [$owner,$d,$token]=$this->principal();

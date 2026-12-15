@@ -117,9 +117,32 @@ final class SosService
         $recipients=DB::table('sos_recipients')->where('incident_id',$incident->id)->get();
         $eligible=$recipients->filter(fn($recipient)=>$this->policy->recipientEligible($incident,$recipient));
         $ack=$eligible->where('state','acknowledged')->count();
-        $accepted=DB::table('sos_delivery_jobs as j')
+        $jobs=DB::table('sos_delivery_jobs as j')
             ->join('sos_recipients as r','r.id','=','j.recipient_id')
-            ->where('r.incident_id',$incident->id)->where('j.state','accepted')->count();
+            ->where('r.incident_id',$incident->id);
+        // Historical acceptance remains historical; active status reflects only
+        // still-authorized recipients. No provider receipt is invented.
+        if($incident->status==='active')$jobs->whereIn('r.id',$eligible->pluck('id')->all());
+        $accepted=(clone $jobs)->where('j.state','accepted')->count();
+        $pushState=null;
+        if($incident->status==='active'&&$eligible->isNotEmpty()){
+            if($accepted>0)$pushState='accepted';
+            elseif(!app(\App\Modules\Notifications\Services\NotificationPushTransport::class)->enabled())
+                $pushState='unavailable';
+            else{
+                $pending=$eligible->filter(fn($r)=>$r->state==='pending'&&$this->policy->circlePushAllowed($incident,$r));
+                $deviceExists=\Illuminate\Support\Facades\Schema::hasTable('notification_device_tokens')
+                    &&DB::table('notification_device_tokens as t')->join('devices as d','d.id','=','t.device_id')
+                    ->whereIn('t.user_id',$pending->pluck('user_id')->all())
+                    ->whereColumn('t.user_id','d.user_id')->whereNull('t.disabled_at')
+                    ->whereNull('d.revoked_at')->where('d.trust_state','trusted')->whereNotNull('d.approved_at')
+                    ->whereExists(fn($q)=>$q->selectRaw('1')->from('orbit_sessions as ss')
+                        ->whereColumn('ss.user_id','t.user_id')->whereColumn('ss.device_id','d.id')
+                        ->whereNull('ss.revoked_at')->where('ss.expires_at','>',now()))->exists();
+                $pushState=!$deviceExists?'no_device':((clone $jobs)->whereIn('j.state',['pending','processing','retry'])->exists()
+                    ?'pending':((clone $jobs)->where('j.state','failed')->exists()?'failed':'pending'));
+            }
+        }
         // These names are exposed ONLY after requireIncident/canView
         // authorization. Never expose contact details or coordinates here.
         $initiatorName=trim((string)DB::table('orbit_users')
@@ -135,6 +158,7 @@ final class SosService
             'server_accepted'=>true,
             'in_app_available_for_eligible_responders'=>$incident->status==='active' && $eligible->isNotEmpty(),
             'push_provider_accepted_jobs'=>$accepted,
+            'push_delivery_state'=>$pushState,
             'responder_acknowledgements'=>$ack,
             'remote_responder_acknowledged'=>$ack>0,
             'emergency_services_contacted'=>false,

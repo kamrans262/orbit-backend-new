@@ -170,15 +170,35 @@ final class SosDeliveryWorker
         if(!\Illuminate\Support\Facades\Schema::hasTable('notification_device_tokens'))return;
         $rows=DB::table('sos_recipients as r')->join('sos_incidents as i',
             'i.id','=','r.incident_id')->where('i.status','active')
-            ->where('r.state','pending')->orderByDesc('r.created_at')
+            ->where('r.state','pending')
+            // Don't repeatedly scan recipients whose eligible devices already
+            // have jobs; an old active incident must not starve new alerts.
+            ->whereExists(fn($q)=>$q->selectRaw('1')->from('notification_device_tokens as t')
+                ->join('devices as d','d.id','=','t.device_id')
+                ->whereColumn('t.user_id','r.user_id')->whereColumn('d.user_id','r.user_id')
+                ->whereNull('t.disabled_at')->whereNull('d.revoked_at')
+                ->where('d.trust_state','trusted')->whereNotNull('d.approved_at')
+                ->whereExists(fn($ss)=>$ss->selectRaw('1')->from('orbit_sessions as os')
+                    ->whereColumn('os.user_id','t.user_id')->whereColumn('os.device_id','t.device_id')
+                    ->whereNull('os.revoked_at')->where('os.expires_at','>',now()))
+                ->whereNotExists(fn($j)=>$j->selectRaw('1')->from('sos_delivery_jobs as dj')
+                    ->whereColumn('dj.recipient_id','r.id')->whereColumn('dj.device_id','t.device_id')))
+            ->orderByDesc('r.created_at')
             ->limit($limit*4)->select('r.*','i.initiator_id','i.circle_id','i.status')->get();
         foreach($rows as $row){
             if(!$this->policy->recipientEligible($row,$row)||!$this->policy->circlePushAllowed($row,$row))continue;
             $devices=DB::table('notification_device_tokens as t')
                 ->join('devices as d','d.id','=','t.device_id')
                 ->where('t.user_id',$row->user_id)->whereNull('t.disabled_at')
+                ->whereColumn('t.user_id','d.user_id')
                 ->whereNull('d.revoked_at')->where('d.trust_state','trusted')
-                ->whereNotNull('d.approved_at')->limit(20)->pluck('t.device_id');
+                ->whereNotNull('d.approved_at')
+                ->whereExists(fn($q)=>$q->selectRaw('1')->from('orbit_sessions as ss')
+                    ->whereColumn('ss.user_id','t.user_id')->whereColumn('ss.device_id','t.device_id')
+                    ->whereNull('ss.revoked_at')->where('ss.expires_at','>',now()))
+                ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('sos_delivery_jobs as j')
+                    ->where('j.recipient_id',$row->id)->whereColumn('j.device_id','t.device_id'))
+                ->limit(20)->pluck('t.device_id');
             foreach($devices as $device){
                 $stats['jobs_created']+=DB::table('sos_delivery_jobs')->insertOrIgnore([
                     'id'=>(string)Str::uuid(),'recipient_id'=>$row->id,
