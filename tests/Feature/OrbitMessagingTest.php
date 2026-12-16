@@ -132,6 +132,45 @@ final class OrbitMessagingTest extends TestCase
         $this->withToken($tn)->getJson($path)->assertOk()->assertJsonCount(0,'data.items');
     }
 
+    public function test_history_transfer_supports_sent_direct_and_circle_text_but_not_revoked_consent(): void
+    {
+        [$a,$ta,$da,$b,$tb,$db,$thread]=$this->setupDirect();
+        config(['orbit_messaging.history_transfer_enabled'=>true]);
+        $direct=$this->withToken($ta)->postJson('/api/v1/conversations/'.$thread.'/envelopes',
+            $this->payload([$da,$db]))->assertCreated()->json('data.id');
+        $circle=(string)Str::uuid();
+        DB::table('circles')->insert(['id'=>$circle,'owner_id'=>$a->id,'name'=>'History circle',
+            'revision'=>1,'created_at'=>now(),'updated_at'=>now()]);
+        foreach([$a,$b] as $member){
+            DB::table('circle_members')->insert(['circle_id'=>$circle,'user_id'=>$member->id,
+                'role'=>'member','joined_at'=>now(),'created_at'=>now(),'updated_at'=>now()]);
+            $this->privacy($member,'Everyone');
+        }
+        foreach([$ta,$tb] as $token)$this->withToken($token)->putJson(
+            '/api/v1/me/messaging/circles/'.$circle.'/consent',['enabled'=>true,'confirm'=>true])->assertOk();
+        $info=$this->withToken($ta)->getJson('/api/v1/circles/'.$circle.'/messages/conversation')->assertOk()->json('data');
+        $group=$this->withToken($ta)->postJson('/api/v1/circles/'.$circle.'/messages',
+            $this->payload([$da,$db],$info['group_epoch']))->assertCreated()->json('data.id');
+        $new=OrbitDevice::create(['user_id'=>$a->id,'device_public_id'=>(string)Str::uuid(),
+            'name'=>'New phone','platform'=>'ios','public_key'=>base64_encode(random_bytes(32)),
+            'trust_state'=>'trusted','attestation_state'=>'verified','approved_at'=>now()]);
+        $tn=app(TokenService::class)->issue($a,$new,null)['access_token'];
+        $path='/api/v1/me/messaging/history-transfer';
+        $items=array_map(fn($id)=>['message_id'=>$id,'ciphertext_b64'=>base64_encode(random_bytes(64)),
+            'salt_b64'=>base64_encode(random_bytes(24)),'nonce_b64'=>base64_encode(random_bytes(12)),
+            'mac_b64'=>base64_encode(random_bytes(16))],[$direct,$group]);
+        $this->withToken($ta)->postJson($path,['target_device_id'=>$new->id,'items'=>$items])
+            ->assertOk()->assertJsonPath('data.accepted',2);
+        $this->withToken($tn)->getJson($path)->assertOk()->assertJsonCount(2,'data.items');
+        $this->withToken($ta)->putJson('/api/v1/me/messaging/circles/'.$circle.'/consent',
+            ['enabled'=>false])->assertOk();
+        $this->withToken($tn)->getJson($path)->assertOk()->assertJsonCount(1,'data.items')
+            ->assertJsonPath('data.items.0.message_id',$direct);
+        $this->assertDatabaseHas('messaging_history_transfers',['message_id'=>$group,'ciphertext_b64'=>null]);
+        config(['orbit_messaging.history_transfer_enabled'=>false]);
+        $this->withToken($tn)->getJson($path)->assertStatus(503);
+    }
+
     public function test_favorites_are_owner_scoped_persistent_and_never_grant_access(): void
     {
         [$a,$ta]=$this->person('Favorite A');
