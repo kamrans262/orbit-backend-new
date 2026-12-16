@@ -74,6 +74,47 @@ final class OrbitM10LocationTest extends TestCase
         ])->assertAccepted()->assertJsonPath('data.realtime_available',false);
     }
 
+    public function test_explicit_chat_snapshot_ignores_automatic_preferences_but_never_broadcasts(): void
+    {
+        [$owner,$token]=$this->person('snapshotowner');
+        [$friend,$friendToken]=$this->person('snapshotfriend');
+        [$other,$otherToken]=$this->person('snapshotother');
+        $this->friend($owner->id,$friend->id);
+        $this->friend($owner->id,$other->id);
+        $prefs=['location_visibility'=>'My Circle','location_activity'=>'Off',
+            'location_sharing_enabled'=>true,'ghost_mode_enabled'=>false,'message_eligibility'=>'Friends'];
+        foreach([$owner,$friend] as $user)DB::table('orbit_user_preferences')->updateOrInsert(
+            ['user_id'=>$user->id],['privacy'=>json_encode($prefs),'created_at'=>now(),'updated_at'=>now()]);
+        $path='/api/v1/me/location/chat-snapshot';
+        $body=['peer_id'=>$friend->id,'reviewed'=>true,'latitude'=>31.582045,'longitude'=>74.329376,
+            'accuracy_m'=>12.5,'observed_at'=>now()->toIso8601String()];
+        $this->withToken($token)->postJson($path,array_replace($body,['reviewed'=>false]))->assertUnprocessable();
+        $id=$this->postJson($path,$body)->assertCreated()->json('data.id');
+        $this->assertDatabaseMissing('location_latest',['owner_id'=>$owner->id]);
+        $base='/api/v1/location/map?chat_sender_id='.$owner->id.'&chat_peer_id=';
+        $this->getJson($base.$friend->id.'&chat_share_id='.$id)->assertOk()->assertJsonPath('data.markers.0.state','snapshot');
+        $this->withToken($friendToken)->getJson($base.$owner->id.'&chat_share_id='.$id)->assertOk()
+            ->assertJsonCount(1,'data.markers')->assertJsonPath('data.markers.0.precision','approximate');
+        $this->getJson('/api/v1/location/map')->assertOk()->assertJsonCount(0,'data.markers');
+        $this->getJson($base.$owner->id)->assertOk()->assertJsonCount(0,'data.markers');
+        $this->withToken($otherToken)->getJson($base.$owner->id.'&chat_share_id='.$id)->assertOk()->assertJsonCount(0,'data.markers');
+        $this->withToken($token)->postJson('/api/v1/me/location/samples',$body)->assertForbidden();
+        $prefs['location_activity']='While moving';
+        DB::table('orbit_user_preferences')->where('user_id',$owner->id)->update(['privacy'=>json_encode($prefs)]);
+        $second=$this->postJson($path,$body)->assertCreated()->json('data.id');
+        $this->assertNotSame($id,$second);
+        $this->deleteJson('/api/v1/me/location/shares/'.$id)->assertOk();
+        $this->withToken($friendToken)->getJson($base.$owner->id.'&chat_share_id='.$id)->assertOk()->assertJsonCount(0,'data.markers');
+        $this->getJson($base.$owner->id.'&chat_share_id='.$second)->assertOk()->assertJsonCount(1,'data.markers');
+        DB::table('blocks')->insert(['blocker_id'=>$owner->id,'blocked_id'=>$friend->id,'created_at'=>now()]);
+        $this->getJson($base.$owner->id.'&chat_share_id='.$second)->assertOk()->assertJsonCount(0,'data.markers');
+        DB::table('blocks')->delete();
+        $this->withToken($token)->patchJson('/api/v1/me/preferences/privacy',['location_sharing_enabled'=>false])->assertOk();
+        $this->postJson($path,$body)->assertForbidden();
+        $this->withToken($friendToken)->getJson($base.$owner->id.'&chat_share_id='.$second)->assertOk()->assertJsonCount(0,'data.markers');
+        $this->assertDatabaseHas('location_shares',['id'=>$second,'chat_snapshot_encrypted'=>null]);
+    }
+
     public function test_chat_preview_is_conversation_scoped_approximate_and_revocable(): void
     {
         [$owner,$token]=$this->person('chatowner');
