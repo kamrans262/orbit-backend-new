@@ -125,7 +125,7 @@ final class OrbitMessagingTest extends TestCase
         $this->withToken($tn)->getJson($path)->assertOk()->assertJsonCount(0,'data.items');
         $this->assertDatabaseHas('messaging_history_transfers',['id'=>$packet,'ciphertext_b64'=>null]);
         $db->update(['revoked_at'=>now(),'trust_state'=>'revoked']);
-        $this->withToken($tn)->getJson('/api/v1/me/notifications')->assertOk()->assertJsonPath('data.items.0.target_id',$id);
+        $this->withToken($tn)->getJson('/api/v1/me/notifications')->assertOk()->assertJsonPath('data.items.0.target.opaque_id',$id);
         $this->withToken($ta)->deleteJson('/api/v1/conversations/'.$thread.'/messages/'.$id)->assertOk();
         $this->assertDatabaseHas('messaging_redactions',['message_id'=>$id,'recipient_device_id'=>$new->id]);
         $this->withToken($tn)->getJson('/api/v1/me/notifications')->assertOk()->assertJsonCount(0,'data.items');
