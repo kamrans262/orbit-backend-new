@@ -567,6 +567,36 @@ final class OrbitIdentityTest extends TestCase
         $this->assertDatabaseCount('orbit_sessions', 2);
     }
 
+    public function test_email_reset_request_does_not_invalidate_password_login_code(): void
+    {
+        $tokens=$this->signIn();
+        $this->registerTrustedDevice($tokens);
+        OrbitUser::firstOrFail()->update(['password_hash'=>Hash::make('OriginalTestPassword123!')]);
+        $this->createdCode('member@example.test','472819','login');
+        Mail::fake();
+        $this->postJson('/api/v1/auth/password/reset/request',['recipient'=>'member@example.test'])->assertStatus(202);
+        $this->assertDatabaseHas('otp_challenges',['purpose'=>'login','consumed_at'=>null]);
+        $this->postJson('/api/v1/auth/otp/verify',[
+            'channel'=>'email','purpose'=>'login','recipient'=>'member@example.test','code'=>'472819',
+            'device_public_id'=>(string)Str::uuid(),'platform'=>'android','device_name'=>'Second device',
+        ])->assertOk()->assertJsonPath('data.device_requires_approval',true);
+    }
+
+    public function test_verified_otp_on_revoked_device_reports_revocation_without_issuing_session(): void
+    {
+        $tokens=$this->signIn();
+        $this->registerTrustedDevice($tokens);
+        OrbitUser::firstOrFail()->update(['password_hash'=>Hash::make('OriginalTestPassword123!')]);
+        $device=OrbitDevice::firstOrFail();
+        $device->update(['revoked_at'=>now(),'trust_state'=>'revoked']);
+        $this->createdCode('member@example.test','472819','login');
+        $body=['channel'=>'email','purpose'=>'login','recipient'=>'member@example.test','code'=>'472819',
+            'device_public_id'=>$device->device_public_id,'platform'=>'android','device_name'=>'Removed device'];
+        $this->postJson('/api/v1/auth/otp/verify',$body)->assertForbidden()->assertJsonPath('error_code','device_revoked');
+        $this->assertDatabaseCount('orbit_sessions',1);
+        $this->postJson('/api/v1/auth/otp/verify',$body)->assertUnprocessable();
+    }
+
     public function test_admin_user_view_is_not_public(): void
     {
         $this->get('/admin/users')->assertRedirect(route('orbit.admin.login'));
