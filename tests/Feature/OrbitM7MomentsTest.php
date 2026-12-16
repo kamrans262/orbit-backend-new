@@ -123,8 +123,79 @@ final class OrbitM7MomentsTest extends TestCase
         $this->withToken($newToken)->getJson('/api/v1/moments/rail')->assertOk()->assertJsonPath('data.items.0.id',$id);
         $this->withToken($originalToken)->getJson('/api/v1/moments/'.$id)->assertOk();
         $this->withToken($token)->getJson('/api/v1/me/moments/friend-sync')->assertOk()->assertJsonCount(0,'data.items');
+        // An existing friend approves a new phone after publication.
+        $grant=DB::table('moment_recipients')->where('moment_id',$id)->where('viewer_id',$new->id)->value('authorizing_grant_id');
+        $before=DB::table('media_device_key_envelopes')->where('grant_id',$grant)->orderBy('id')->get()->toArray();
+        $newPhone=OrbitDevice::create([
+            'user_id'=>$new->id,'device_public_id'=>(string)Str::uuid(),
+            'name'=>'Second phone','platform'=>'ios','public_key'=>base64_encode(random_bytes(32)),
+            'trust_state'=>'pending','attestation_state'=>'verified',
+        ]);
+        $this->withToken($token)->getJson('/api/v1/me/moments/friend-sync')->assertOk()->assertJsonCount(0,'data.items');
+        $newPhone->update(['trust_state'=>'trusted','approved_at'=>now()]);
+        $secondToken=app(TokenService::class)->issue($new,$newPhone,null)['access_token'];
+        $this->withToken($secondToken)->getJson('/api/v1/moments/'.$id)->assertOk();
+        $keyPath='/api/v1/media/'.$media.'/key-envelope?device_id='.$newPhone->id.'&variant=thumbnail';
+        $this->withToken($secondToken)->getJson($keyPath)->assertNotFound();
+        // Existing recipient repair must work even when audience has no new slots.
+        config(['orbit_moments.max_recipients'=>2]);
+        $this->withToken($token)->getJson('/api/v1/me/moments/friend-sync')
+            ->assertOk()->assertJsonPath('data.items.0.recipient_id',$new->id);
+        $repair=array_replace($body,['key_envelopes'=>array_merge($envelopes($newDevice),$envelopes($newPhone))]);
+        $this->withToken($token)->postJson($sync,$body)->assertStatus(409);
+        $this->withToken($token)->postJson($sync,$repair)->assertOk()->assertJsonPath('data.added',true);
+        $this->withToken($secondToken)->getJson($keyPath)->assertOk();
+        $this->withToken($secondToken)->getJson(str_replace('thumbnail','original',$keyPath))->assertOk();
+        $this->assertSame($grant,DB::table('moment_recipients')->where('moment_id',$id)->where('viewer_id',$new->id)->value('authorizing_grant_id'));
+        $this->assertEquals($before,DB::table('media_device_key_envelopes')->where('grant_id',$grant)
+            ->where('recipient_device_id',$newDevice->id)->orderBy('id')->get()->toArray());
+        $this->assertEquals(1,DB::table('moments')->where('id',$id)->value('audience_revision'));
+        $this->withToken($token)->postJson($sync,$repair)->assertOk()->assertJsonPath('data.added',false);
+        $this->withToken($token)->getJson('/api/v1/me/moments/friend-sync')->assertOk()->assertJsonCount(0,'data.items');
+        // An explicitly revoked envelope must not be resurrected by a sync.
+        DB::table('media_device_key_envelopes')->where('grant_id',$grant)->where('recipient_device_id',$newPhone->id)->update(['revoked_at'=>now()]);
+        $this->withToken($token)->getJson('/api/v1/me/moments/friend-sync')->assertOk()->assertJsonCount(0,'data.items');
+        $this->withToken($token)->postJson($sync,$repair)->assertOk()->assertJsonPath('data.added',false);
+        $this->withToken($secondToken)->getJson($keyPath)->assertNotFound();
         DB::table('moments')->where('id',$id)->update(['view_expires_at'=>now()->subSecond()]);
         $this->withToken($token)->postJson($sync,$body)->assertNotFound();
+    }
+
+    public function test_selected_friend_new_device_repair_does_not_expand_audience(): void
+    {
+        [$owner,$device,$token]=$this->principal();
+        [$friend,$phone,$friendToken]=$this->principal();
+        [$excluded,$excludedPhone,$excludedToken]=$this->principal();
+        foreach([$friend,$excluded] as $person){
+            $ids=[$owner->id,$person->id];sort($ids,SORT_STRING);
+            DB::table('friendships')->insert(['user_low_id'=>$ids[0],'user_high_id'=>$ids[1],'created_at'=>now()]);
+        }
+        $this->withToken($token)->patchJson('/api/v1/me/preferences/privacy',[
+            'moment_default_audience'=>'Selected People'])->assertOk();
+        $media=$this->readyPrivateMedia($owner,$device);
+        $wrap=fn($d)=>array_map(fn($v)=>['device_id'=>$d->id,'variant'=>$v,
+            'key_version'=>'v1','algorithm'=>'x25519-hkdfsha256-aes256gcm-v1',
+            'wrapped_key_ciphertext'=>str_repeat('E',80)],['original','thumbnail']);
+        $this->withToken($token)->withHeader('Idempotency-Key',(string)Str::uuid())
+            ->postJson('/api/v1/media/'.$media.'/grants',['audience_kind'=>'selected_friends',
+                'target_ids'=>[$friend->id],'key_envelopes'=>$wrap($phone)])->assertCreated();
+        $id=$this->withToken($token)->withHeader('Idempotency-Key',(string)Str::uuid())
+            ->postJson('/api/v1/moments',['client_id'=>(string)Str::uuid(),'media_id'=>$media,
+                'audience_kind'=>'selected_friends','target_ids'=>[$friend->id]])->assertCreated()->json('data.moment_id');
+        $new=OrbitDevice::create(['user_id'=>$friend->id,'device_public_id'=>(string)Str::uuid(),
+            'name'=>'New Android','platform'=>'android','public_key'=>base64_encode(random_bytes(32)),
+            'trust_state'=>'trusted','attestation_state'=>'verified','approved_at'=>now()]);
+        $newToken=app(TokenService::class)->issue($friend,$new,null)['access_token'];
+        $path='/api/v1/moments/'.$id.'/friend-sync';
+        $this->withToken($token)->getJson('/api/v1/me/moments/friend-sync')->assertOk()
+            ->assertJsonCount(1,'data.items')->assertJsonPath('data.items.0.recipient_id',$friend->id);
+        $this->postJson($path,['recipient_id'=>$excluded->id,'revision'=>1,
+            'key_envelopes'=>$wrap($excludedPhone)])->assertForbidden();
+        $this->postJson($path,['recipient_id'=>$friend->id,'revision'=>1,
+            'key_envelopes'=>array_merge($wrap($phone),$wrap($new))])->assertOk()->assertJsonPath('data.added',true);
+        $this->withToken($newToken)->getJson('/api/v1/media/'.$media.'/key-envelope?device_id='.$new->id.'&variant=thumbnail')->assertOk();
+        $this->withToken($excludedToken)->getJson('/api/v1/moments/'.$id)->assertNotFound();
+        $this->assertEquals(1,DB::table('moment_recipients')->where('moment_id',$id)->where('context_id','friends')->count());
     }
 
     public function test_everyone_public_keys_require_consent_and_remain_scoped_to_live_public_media(): void
