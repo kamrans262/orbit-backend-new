@@ -19,9 +19,12 @@ final class BackupController extends Controller
     public function __construct(private readonly MediaPolicy $media,
         private readonly MomentPolicy $moments,private readonly MessagingAccessPolicy $messages){}
     private function session(Request $r):object{
-        abort_unless(config('orbit_backup.enabled')===true,503,'Backup is unavailable.');
+        abort_unless(config('orbit_backup.enabled')===true &&
+            \Illuminate\Support\Facades\Schema::hasTable('orbit_backup_challenges'),503,'Backup is unavailable.');
         $s=$r->attributes->get('orbit_session');abort_unless($s,401);
         $this->messages->assertSession((string)$s->user_id,(string)$s->device_id);
+        abort_unless(DB::table('devices')->where('id',$s->device_id)->where('user_id',$s->user_id)
+            ->whereNotNull('approved_at')->exists(),403,'Approved device required.');
         return $s;
     }
     private function response(array $data):JsonResponse{
@@ -153,6 +156,7 @@ final class BackupController extends Controller
                 $old=json_decode($e->wrapped_key_ciphertext,true);
                 $new=json_decode($item['wrap'],true);
                 if(!is_array($old)||!is_array($new))continue;
+                if(array_diff(array_keys($new),['v','owner','transfer','purpose','variant','prefix','length','ephemeral','salt','nonce','data','mac']))continue;
                 foreach(['v','owner','transfer','purpose','variant','prefix','length'] as $k)
                     if(!array_key_exists($k,$old)||!array_key_exists($k,$new)||$old[$k]!==$new[$k])continue 2;
                 foreach(['ephemeral'=>32,'salt'=>24,'nonce'=>12,'data'=>32,'mac'=>16] as $k=>$size){

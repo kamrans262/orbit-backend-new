@@ -241,6 +241,34 @@ final class OrbitMessagingTest extends TestCase
         return [$a,$ta,$da,$b,$tb,$db,$thread];
     }
 
+    public function test_backup_restores_only_source_authorized_text_and_routes_redaction_to_target(): void
+    {
+        [$a,$ta,$da,$b,$tb,$db,$thread]=$this->setupDirect();
+        $id=$this->withToken($ta)->postJson('/api/v1/conversations/'.$thread.'/envelopes',
+            $this->payload([$da,$db]))->assertCreated()->json('data.id');
+        $target=OrbitDevice::create(['user_id'=>$b->id,'device_public_id'=>(string)Str::uuid(),
+            'name'=>'Restored phone','platform'=>'ios','public_key'=>base64_encode(random_bytes(32)),
+            'trust_state'=>'trusted','attestation_state'=>'verified','approved_at'=>now()]);
+        $tokens=app(TokenService::class)->issue($b,$target,null);$token=$tokens['access_token'];
+        $session=app(TokenService::class)->authenticate($token);
+        $backup=(string)Str::uuid();$ticket=bin2hex(random_bytes(32));
+        DB::table('orbit_backup_challenges')->insert(['id'=>(string)Str::uuid(),'user_id'=>$b->id,
+            'session_id'=>$session->id,'device_id'=>$target->id,'source_device_id'=>$db->id,
+            'backup_id'=>$backup,'code_hash'=>str_repeat('a',64),'ticket_hash'=>hash_hmac('sha256','orbit-backup-v1|'.$ticket,(string)config('app.key')),
+            'expires_at'=>now()->addMinutes(5),'verified_at'=>now(),'restore_expires_at'=>now()->addMinutes(20),
+            'created_at'=>now(),'updated_at'=>now()]);
+        $path='/api/v1/me/backup/restore-messages';
+        $body=['backup_id'=>$backup,'restore_ticket'=>$ticket,'message_ids'=>[$id,(string)Str::uuid()]];
+        $this->withToken($token)->postJson($path,$body)->assertOk()->assertJsonCount(1,'data.items')
+            ->assertJsonPath('data.items.0.id',$id);
+        $this->postJson($path,$body)->assertOk()->assertJsonCount(1,'data.items');
+        $this->assertDatabaseCount('orbit_backup_restored_messages',1);
+        $this->withToken($ta)->postJson($path,$body)->assertForbidden();
+        $this->withToken($ta)->deleteJson('/api/v1/conversations/'.$thread.'/messages/'.$id)->assertOk();
+        $this->assertDatabaseHas('messaging_redactions',['message_id'=>$id,'recipient_device_id'=>$target->id]);
+        $this->withToken($token)->postJson($path,$body)->assertOk()->assertJsonCount(0,'data.items');
+    }
+
     public function test_capabilities_trusted_session_and_no_fake_e2ee_or_push(): void
     {
         $this->getJson('/api/v1/messaging/capabilities')->assertUnauthorized();

@@ -58,6 +58,35 @@ final class OrbitIdentityTest extends TestCase
         ])->assertOk();
     }
 
+    public function test_backup_otp_is_isolated_single_use_and_bound_to_the_approved_session(): void
+    {
+        $first=$this->signIn();$this->registerTrustedDevice($first);
+        $this->createdCode('member@example.test','472819','login');
+        Mail::fake();
+        $backup=(string)Str::uuid();$source=$first['device']['id'];
+        $path='/api/v1/me/backup';
+        $this->withToken($first['access_token'])->postJson($path.'/request',[
+            'backup_id'=>$backup,'source_device_id'=>$source,'email'=>'wrong@example.test'])->assertUnprocessable();
+        $challenge=$this->postJson($path.'/request',[
+            'backup_id'=>$backup,'source_device_id'=>$source,'email'=>'member@example.test'])
+            ->assertOk()->assertJsonMissingPath('data.code')->json('data.challenge_id');
+        $this->assertDatabaseHas('otp_challenges',['purpose'=>'login','consumed_at'=>null]);
+        DB::table('orbit_backup_challenges')->where('id',$challenge)->update([
+            'code_hash'=>hash_hmac('sha256','orbit-backup-v1|'.$challenge.'|472819',(string)config('app.key'))]);
+        $body=['challenge_id'=>$challenge,'code'=>'000000'];
+        $this->postJson($path.'/verify',$body)->assertUnprocessable();
+        $body['code']='472819';
+        $ticket=$this->postJson($path.'/verify',$body)->assertOk()->json('data.restore_ticket');
+        $this->postJson($path.'/verify',$body)->assertUnprocessable();
+        $payload=['backup_id'=>$backup,'restore_ticket'=>$ticket,'items'=>[
+            ['envelope_id'=>(string)Str::uuid(),'wrap'=>'opaque']]];
+        $this->postJson($path.'/restore-media',array_replace($payload,['backup_id'=>(string)Str::uuid()]))->assertForbidden();
+        $this->postJson($path.'/restore-media',$payload)->assertOk()->assertJsonPath('data.accepted',0);
+        $other=$this->signIn('other@example.test',(string)Str::uuid());$this->registerTrustedDevice($other);
+        $this->withToken($other['access_token'])->postJson($path.'/restore-media',$payload)->assertForbidden();
+        $this->assertDatabaseCount('orbit_backup_challenges',1);
+    }
+
     public function test_otp_request_uses_configured_mail_transport_without_returning_code(): void
     {
         Mail::fake();
