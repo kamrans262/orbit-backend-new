@@ -22,7 +22,7 @@ final class MomentFriendSyncController extends Controller
         return (string)$s->user_id;
     }
 
-    private function allowed(string $owner): bool
+    private function allFriendsAllowed(string $owner): bool
     {
         $raw=DB::table('orbit_user_preferences')->where('user_id',$owner)->value('privacy');
         $prefs=is_string($raw)?json_decode($raw,true):null;
@@ -59,7 +59,7 @@ final class MomentFriendSyncController extends Controller
             ->where('mr.context_id','friends')->where('mr.version',$m->audience_revision)
             ->whereNull('mr.revoked_at')->whereNull('g.revoked_at')
             ->where('g.media_id',$mediaId)->where('g.recipient_user_id',$recipient)
-            ->where('g.audience_kind','accepted_friends')->whereNull('g.circle_id')
+            ->whereIn('g.audience_kind',['accepted_friends','selected_friends'])->whereNull('g.circle_id')
             ->where(fn($q)=>$q->whereNull('g.expires_at')->orWhere('g.expires_at','>',now()))
             ->value('g.id');
     }
@@ -79,16 +79,16 @@ final class MomentFriendSyncController extends Controller
         return $missing;
     }
 
-    public function pending(Request $r,MediaPolicy $mediaPolicy): JsonResponse
+    public function pending(Request $r,MediaPolicy $mediaPolicy,MomentPolicy $momentPolicy): JsonResponse
     {
         $owner=$this->actor($r);
-        if(!$this->allowed($owner))return $this->reply(['items'=>[]]);
+        $allFriends=$this->allFriendsAllowed($owner);
         $friends=DB::table('friendships')->where('user_low_id',$owner)->orWhere('user_high_id',$owner)
             ->get(['user_low_id','user_high_id'])->map(fn($f)=>$f->user_low_id===$owner?$f->user_high_id:$f->user_low_id);
         $items=[];
-        $moments=DB::table('moments')->where('creator_id',$owner)->where('audience_kind','accepted_friends')
+        $moments=DB::table('moments')->where('creator_id',$owner)->whereIn('audience_kind',['accepted_friends','selected_friends'])
             ->where('state','published')->whereNull('deleted_at')->where('view_expires_at','>',now())
-            ->orderByDesc('published_at')->orderByDesc('id')->get(['id','audience_revision']);
+            ->orderByDesc('published_at')->orderByDesc('id')->get();
         foreach($moments as $m){
             $count=DB::table('moment_recipients')->where('moment_id',$m->id)
                 ->where('version',$m->audience_revision)->whereNull('revoked_at')->count();
@@ -104,9 +104,9 @@ final class MomentFriendSyncController extends Controller
                 if(!$devices)continue;
                 $grant=$this->currentGrant($m,$friend,$mediaId);
                 if($grant!==null){
-                    if(!$this->missingSlots($grant,$devices,$variants))continue;
+                    if($momentPolicy->context($m,$friend,'friends')!=='friends'||!$this->missingSlots($grant,$devices,$variants))continue;
                 }else{
-                    if($room<=0)continue;
+                    if(!$allFriends||$m->audience_kind!=='accepted_friends'||$room<=0)continue;
                     --$room;
                 }
                 $items[]=['moment_id'=>$m->id,'recipient_id'=>$friend,'revision'=>(int)$m->audience_revision];
@@ -135,8 +135,8 @@ final class MomentFriendSyncController extends Controller
             $users=DB::table('orbit_users')->whereIn('id',$ids)->orderBy('id')->lockForUpdate()->get();
             abort_unless($users->count()===2 && $users->every(fn($u)=>$u->status==='active' && $u->deletion_requested_at===null),404);
             $m=DB::table('moments')->where('id',$moment)->where('creator_id',$owner)->lockForUpdate()->first();
-            abort_unless($m && $momentPolicy->active($m) && $m->audience_kind==='accepted_friends',404,'Moment unavailable.');
-            abort_unless($this->allowed($owner) && $mediaPolicy->recipientEligible($owner,$recipient,'accepted_friends',null),403,'Friend audience unavailable.');
+            abort_unless($m && $momentPolicy->active($m) && in_array($m->audience_kind,['accepted_friends','selected_friends'],true),404,'Moment unavailable.');
+            abort_unless($mediaPolicy->recipientEligible($owner,$recipient,'accepted_friends',null),403,'Friend audience unavailable.');
             abort_unless((int)$m->audience_revision===(int)$d['revision'],409,'Audience changed.');
             $mediaId=DB::table('moment_media')->where('moment_id',$moment)->where('role','primary')->value('media_id');
             $media=DB::table('media_objects')->where('id',$mediaId)->where('owner_user_id',$owner)
@@ -146,6 +146,12 @@ final class MomentFriendSyncController extends Controller
             $devices=$this->devices($recipient);
             abort_unless($devices,409,'Recipient has no trusted device.');
             $current=$this->currentGrant($m,$recipient,$mediaId);
+            // Existing audience repair is authorized by the current Moment policy,
+            // not by the default for new posts. Never add a new selected friend.
+            abort_unless($current!==null
+                ?$momentPolicy->context($m,$recipient,'friends')==='friends'
+                :($m->audience_kind==='accepted_friends'&&$this->allFriendsAllowed($owner)),
+                403,'Friend audience unavailable.');
             $missing=$current!==null?$this->missingSlots($current,$devices,$variants):[];
             if($current!==null && !$missing)return false;
             if($current===null){
