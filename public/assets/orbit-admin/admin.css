@@ -698,3 +698,22 @@ footer{padding-top:34px;padding-bottom:12px;font-size:10px;line-height:1.6}
   .content .record-meta { grid-template-columns:minmax(0,1fr); gap:12px; }
   .content .record-action { padding:12px; }
 }
+
+/* Compact, keyboard-accessible row operations and repeated account records. */
+.content .table-scroll td:has(.table-action):not([colspan]) { min-width:190px; }
+.content .table-scroll td:has(.table-action[open]):not([colspan]) { min-width:272px; }
+.content .table-scroll td .table-action {
+  border:1px solid var(--admin-border); border-radius:9px; padding:0 12px; background:#fff;
+}
+.content .table-scroll td .table-action > summary { padding:10px 0; color:var(--purple); font-size:12px; }
+.content .table-scroll td .table-action[open] { padding-bottom:14px; background:#f8fafc; }
+.content .table-scroll td .table-action[open] > form { margin-top:6px; }
+.content .table-scroll td .table-action > summary:focus-visible { outline:2px solid var(--purple); outline-offset:2px; }
+.content .panel > hr { border:0; border-top:1px solid var(--admin-border); margin:0 var(--panel-gutter) var(--panel-gutter); }
+.content .record-card > .record-action { margin:0 20px 20px; }
+.content .record-card > .record-action form { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:end; }
+.content .record-card > .record-action form > button { grid-column:1/-1; }
+@media(max-width:600px) {
+  .content .record-card > .record-action { margin:0 14px 14px; }
+  .content .record-card > .record-action form { grid-template-columns:minmax(0,1fr); }
+}

@@ -81,8 +81,8 @@
   <form method="post" action="{{ route('orbit.admin.notifications.maintenance',$action) }}">
     @csrf
     <p><strong>{{ $label }}</strong></p>
-    <label>Audit reason <input name="reason" required minlength="10" maxlength="500" placeholder="Explain the operational need" style="width:100%"></label>
-    <label style="display:block;margin:10px 0"><input type="checkbox" name="confirm" value="1" required> Confirm bounded operation</label>
+    <label>Audit reason <input name="reason" required minlength="10" maxlength="500" placeholder="Explain the operational need"></label>
+    <label><input type="checkbox" name="confirm" value="1" required> Confirm bounded operation</label>
     <button class="btn secondary" type="submit">{{ $label }}</button>
   </form>
   @endforeach
@@ -113,12 +113,14 @@
     <td>{{ $job->attempts }}</td><td>{{ $job->last_error_code??'—' }}</td>
     <td>{{ $job->created_at }}</td><td>
     @if(auth()->guard('admin')->user()?->canPerform('notifications.manage') && in_array($job->state,['failed','retry'],true))
-    <form method="post" action="{{ route('orbit.admin.notifications.retry',$job->id) }}">
+    <details class="table-action"><summary>Retry delivery</summary>
+<form method="post" action="{{ route('orbit.admin.notifications.retry',$job->id) }}">
       @csrf
-      <input name="reason" required minlength="10" maxlength="500" placeholder="Reason for retry" style="max-width:170px">
+      <input name="reason" required minlength="10" maxlength="500" placeholder="Reason for retry">
       <label><input name="confirm" value="1" type="checkbox" required> Confirm</label>
       <button class="btn secondary" type="submit">Retry safely</button>
     </form>
+</details>
     @else <span class="subtle">No action</span> @endif
     </td></tr>
   @empty<tr><td colspan="7">No jobs match this filter.</td></tr>@endforelse
@@ -167,12 +169,14 @@
     <td><span class="pill {{ $device->disabled_at?'neutral':'success' }}">{{ $device->disabled_at?'Disabled':'Active' }}</span></td>
     <td>{{ $device->updated_at }}</td>
     <td>@if(!$device->disabled_at && auth()->guard('admin')->user()?->canPerform('notifications.manage'))
-    <form method="post" action="{{ route('orbit.admin.notifications.devices.disable',$device->device_id) }}">
+    <details class="table-action"><summary>Disable registration</summary>
+<form method="post" action="{{ route('orbit.admin.notifications.devices.disable',$device->device_id) }}">
       @csrf
-      <input name="reason" required minlength="10" maxlength="500" placeholder="Disable reason" style="max-width:170px">
+      <input name="reason" required minlength="10" maxlength="500" placeholder="Disable reason">
       <label><input type="checkbox" name="confirm" value="1" required> Confirm</label>
       <button class="btn secondary" type="submit">Disable</button>
     </form>
+</details>
     @else <span class="subtle">No action</span>@endif</td>
   </tr>@empty<tr><td colspan="6">No registered notification devices.</td></tr>@endforelse
   </tbody></table></div>{{ $devices->links() }}
@@ -187,16 +191,18 @@
     <td><strong>{{ $template->title }}</strong><small>{{ $template->body }}</small></td>
     <td><span class="pill {{ $template->enabled?'success':'neutral' }}">{{ $template->enabled?'Enabled':'Paused' }}</span></td>
     <td>@if(auth()->guard('admin')->user()?->canPerform('notifications.manage'))
-      <form method="post" action="{{ route('orbit.admin.notifications.templates.save',$template->key) }}">
+      <details class="table-action"><summary>Edit template</summary>
+<form method="post" action="{{ route('orbit.admin.notifications.templates.save',$template->key) }}">
         @csrf
         <label>Title <input name="title" value="{{ $template->title }}" maxlength="120" required></label>
-        <label>Body <input name="body" value="{{ $template->body }}" maxlength="200" required style="max-width:260px"></label>
+        <label>Body <input name="body" value="{{ $template->body }}" maxlength="200" required></label>
         <label>State <select name="enabled"><option value="1" @selected($template->enabled)>Enabled</option>
           <option value="0" @selected(!$template->enabled)>Paused</option></select></label>
         <label>Reason <input name="reason" required minlength="10" maxlength="500" placeholder="Reason for change"></label>
         <label><input type="checkbox" name="confirm" value="1" required> Confirm</label>
         <button class="btn secondary" type="submit">Save</button>
       </form>
+</details>
       @else <span class="subtle">Read only</span>@endif
     </td></tr>@endforeach
   </tbody></table></div>
@@ -210,7 +216,8 @@
     <tr><td><strong>{{ $key }}</strong></td>
       <td><span class="pill {{ $enabled?'success':'neutral' }}">{{ $enabled?'Enabled':'Paused' }}</span></td>
       <td>@if(auth()->guard('admin')->user()?->canPerform('notifications.manage'))
-      <form method="post" action="{{ route('orbit.admin.notifications.settings.save') }}">
+      <details class="table-action"><summary>Change control</summary>
+<form method="post" action="{{ route('orbit.admin.notifications.settings.save') }}">
         @csrf
         <input type="hidden" name="key" value="{{ $key }}">
         <select name="enabled"><option value="1" @selected($enabled)>Enable</option>
@@ -219,6 +226,7 @@
         <label><input type="checkbox" name="confirm" value="1" required> Confirm</label>
         <button class="btn secondary" type="submit">Apply</button>
       </form>
+</details>
       @else <span class="subtle">Read only</span> @endif</td>
     </tr>
   @endforeach

@@ -21,19 +21,20 @@
 @if($users->isEmpty())
 <div class="admin-guidance">No matching accounts or current restriction records.</div>
 @else
+<div class="record-list">
 @foreach($users as $user)
-<div class="admin-kv">
-<div class="kv"><small>Account</small><strong>{{ $user->display_name ?: $user->username }} ({{ $user->username }})</strong>
-<small>{{ $user->id }}</small></div>
-<div class="kv"><small>Messaging access</small><strong>
+<article class="record-card">
+<header class="record-header"><div><h3>{{ $user->display_name ?: $user->username }} ({{ $user->username }})</h3><code class="record-id">{{ $user->id }}</code></div></header>
+<div class="record-body">
+<dl class="record-meta"><div class="wide"><dt>Messaging access</dt><dd>
 @if($user->reason && (!$user->ends_at || \Carbon\Carbon::parse($user->ends_at)->isFuture()))
 Restricted · {{ $user->reason }} @if($user->ends_at) until {{ $user->ends_at }} @else indefinitely @endif
 @else Active @endif
-</strong></div>
+</dd></div></dl>
 </div>
-<form method="post" action="{{ route('orbit.admin.messaging.restrictions.update',$user->id) }}" style="padding:0 20px 20px">
+<div class="record-action"><h4>Access decision</h4>
+<form method="post" action="{{ route('orbit.admin.messaging.restrictions.update',$user->id) }}">
 @csrf
-<div class="form-grid">
 <label>Action
 <select name="action" required>
 <option value="suspend">Restrict new messages</option>
@@ -55,14 +56,14 @@ Restricted · {{ $user->reason }} @if($user->ends_at) until {{ $user->ends_at }}
 <option value="abuse">Abusive behavior</option>
 <option value="other">Other verified safety issue</option>
 </select></label>
-</div>
 <button type="submit" class="btn secondary">Apply Messaging Access Decision</button>
-</form>
-<hr>
+</form></div>
+</article>
 @endforeach
-<div style="padding:16px">{{ $users->links() }}</div>
+</div>
+{{ $users->links() }}
 @endif
-<p style="padding:0 20px 16px"><strong>Scope:</strong> only future encrypted sends are restricted. Existing ciphertext, message history, legitimate reports, account login and other Orbit features are not erased.</p>
+<p><strong>Scope:</strong> only future encrypted sends are restricted. Existing ciphertext, message history, legitimate reports, account login and other Orbit features are not erased.</p>
 </section>
 <section class="panel">
 <div class="panel-head"><div><p class="eyebrow">MODERATION AUDIT</p><h2>Recent messaging access decisions</h2>
