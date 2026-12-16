@@ -184,6 +184,21 @@
   {{ $creatives->links() }}
 </section>
 @elseif($area==='campaigns')
+<section class="panel">
+  <div class="panel-head"><div><h2>Campaign timezone</h2><p>Schedule and review campaigns in your local time. Orbit stores the corresponding UTC instants internally. Changing this display timezone does not change any saved campaign.</p></div></div>
+  <form method="get" action="{{ route('orbit.admin.advertising.campaigns') }}" data-campaign-timezone-form>
+    @foreach(['query','status','page'] as $parameter)
+      @if(request()->filled($parameter))<input type="hidden" name="{{ $parameter }}" value="{{ request($parameter) }}">@endif
+    @endforeach
+    <label>Scheduling timezone<select name="schedule_timezone" data-campaign-timezone required>
+      @foreach(\App\Modules\Advertising\Services\AdvertisingCampaignTime::zones() as $zone)
+        <option value="{{ $zone }}" @selected($scheduleTimezone===$zone)>{{ $zone }}</option>
+      @endforeach
+    </select></label>
+    <button class="btn secondary" type="submit">Apply timezone</button>
+  </form>
+  <p class="record-note">Current timezone: <strong>{{ $scheduleTimezone }}</strong>. If browser detection is unavailable, select your timezone here before entering campaign dates.</p>
+</section>
   @if(auth()->guard('admin')->user()?->canPerform('advertising.manage'))
 <section class="panel">
   <div class="panel-head"><div><h2>Create campaign</h2><p>Choose an approved creative, schedule and placements.</p></div></div>
@@ -191,8 +206,9 @@
     <label>Campaign name<input name="name" required maxlength="120"></label>
     <label>Sponsor<input name="sponsor_id" list="advertising-sponsor-choices" maxlength="36" required placeholder="Sponsor UUID from directory"></label>
     <label>Approved creative<input name="creative_id" list="advertising-creative-choices" maxlength="36" required placeholder="Creative UUID from directory"></label>
-    <label>Start UTC<input name="starts_at" type="datetime-local" required></label>
-    <label>End UTC<input name="ends_at" type="datetime-local" required></label>
+    <input type="hidden" name="schedule_timezone" value="{{ $scheduleTimezone }}">
+    <label>Start ({{ $scheduleTimezone }})<input name="starts_at" type="datetime-local" step="1" required></label>
+    <label>End ({{ $scheduleTimezone }})<input name="ends_at" type="datetime-local" step="1" required></label>
     <label>Priority (1–10)<input name="priority" type="number" min="1" max="10" value="5" required></label>
     <label><input type="checkbox" name="placements[]" value="home.promo"> Home promo slot</label>
     <label><input type="checkbox" name="placements[]" value="moments.promo"> Moments promo slot</label>
@@ -215,8 +231,8 @@
           <div><dt>Sponsor</dt><dd>{{ $campaign->sponsor_name }}</dd></div>
           <div><dt>Priority</dt><dd>{{ $campaign->priority }}</dd></div>
           <div class="wide"><dt>Creative</dt><dd>{{ $campaign->creative_title??'Unavailable' }} (r{{ $campaign->creative_revision }})</dd></div>
-          <div><dt>Starts (UTC)</dt><dd>{{ $campaign->starts_at }}</dd></div>
-          <div><dt>Ends (UTC)</dt><dd>{{ $campaign->ends_at }}</dd></div>
+          <div><dt>Starts ({{ $scheduleTimezone }})</dt><dd>{{ \App\Modules\Advertising\Services\AdvertisingCampaignTime::display($campaign->starts_at,$scheduleTimezone) }}</dd></div>
+          <div><dt>Ends ({{ $scheduleTimezone }})</dt><dd>{{ \App\Modules\Advertising\Services\AdvertisingCampaignTime::display($campaign->ends_at,$scheduleTimezone) }}</dd></div>
           <div><dt>Campaign revision</dt><dd>{{ $campaign->revision }}</dd></div>
           <div><dt>Placements</dt><dd>{{ ($campaignPlacements->get($campaign->id)??collect())->pluck('placement_key')->implode(', ') ?: 'None' }}</dd></div>
         </dl>
@@ -248,8 +264,9 @@
             <label>Name<input name="name" required maxlength="120" value="{{ $campaign->name }}"></label>
             <label>Sponsor<input name="sponsor_id" list="advertising-sponsor-choices" maxlength="36" required value="{{ $campaign->sponsor_id }}" placeholder="Sponsor UUID from directory"></label>
             <label>Approved creative<input name="creative_id" list="advertising-creative-choices" maxlength="36" required value="{{ $campaign->creative_id }}" placeholder="Creative UUID from directory"></label>
-            <label>Start UTC<input name="starts_at" type="datetime-local" value="{{ \Illuminate\Support\Carbon::parse($campaign->starts_at)->format('Y-m-dTH:i') }}" required></label>
-            <label>End UTC<input name="ends_at" type="datetime-local" value="{{ \Illuminate\Support\Carbon::parse($campaign->ends_at)->format('Y-m-dTH:i') }}" required></label>
+            <input type="hidden" name="schedule_timezone" value="{{ $scheduleTimezone }}">
+            <label>Start ({{ $scheduleTimezone }})<input name="starts_at" type="datetime-local" step="1" value="{{ \App\Modules\Advertising\Services\AdvertisingCampaignTime::display($campaign->starts_at,$scheduleTimezone,'Y-m-d\\TH:i:s') }}" required></label>
+            <label>End ({{ $scheduleTimezone }})<input name="ends_at" type="datetime-local" step="1" value="{{ \App\Modules\Advertising\Services\AdvertisingCampaignTime::display($campaign->ends_at,$scheduleTimezone,'Y-m-d\\TH:i:s') }}" required></label>
             <label>Priority<input name="priority" type="number" min="1" max="10" required value="{{ $campaign->priority }}"></label>
             <label><input type="checkbox" name="placements[]" value="home.promo" @checked(($campaignPlacements->get($campaign->id)??collect())->contains("placement_key","home.promo"))> Home promo</label>
             <label><input type="checkbox" name="placements[]" value="moments.promo" @checked(($campaignPlacements->get($campaign->id)??collect())->contains("placement_key","moments.promo"))> Moments promo</label>

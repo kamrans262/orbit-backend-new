@@ -4,6 +4,7 @@ namespace App\Modules\Advertising\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Advertising\Services\AdvertisingPolicy;
+use App\Modules\Advertising\Services\AdvertisingCampaignTime;
 use App\Modules\Advertising\Services\AdvertisingCreativeRevisionHistory;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
@@ -55,6 +56,12 @@ final class AdminAdvertisingController extends Controller
         $sponsors=collect(); $creatives=collect(); $campaigns=collect();
         $slots=collect(); $daily=collect(); $audits=collect(); $campaignPlacements=collect();
         $sponsorChoices=collect(); $creativeChoices=collect();
+        $scheduleTimezone='UTC';
+        if ($area==='campaigns') {
+            $scheduleTimezone=request()->validate([
+                'schedule_timezone'=>['sometimes','required','string',Rule::in(AdvertisingCampaignTime::zones())],
+            ])['schedule_timezone']??'UTC';
+        }
         if ($ready) {
             $counts['sponsors']=DB::table('ad_sponsors')->count();
             $counts['verified']=DB::table('ad_sponsors')->where('status','verified')->count();
@@ -139,7 +146,7 @@ final class AdminAdvertisingController extends Controller
         }
         return response()->view('orbit-admin.advertising',
             compact('area','ready','counts','sponsors','creatives','campaigns',
-                'slots','daily','audits','campaignPlacements','sponsorChoices','creativeChoices','canSelfApprove'))->header('Cache-Control','private, no-store');
+                'slots','daily','audits','campaignPlacements','sponsorChoices','creativeChoices','canSelfApprove','scheduleTimezone'))->header('Cache-Control','private, no-store');
     }
 
     public function overview() { return $this->output('overview'); }
@@ -426,6 +433,25 @@ final class AdminAdvertisingController extends Controller
         return $response;
     }
 
+    private function normalizeCampaignSchedule(array $data): array
+    {
+        // Legacy callers without a timezone continue to submit UTC.
+        $zone=$data['schedule_timezone']??'UTC';
+        $errors=[];
+        foreach (['starts_at','ends_at'] as $field) {
+            try {
+                $data[$field]=AdvertisingCampaignTime::toUtc($data[$field],$zone);
+            } catch (\InvalidArgumentException $e) {
+                $errors[$field]=$e->getMessage();
+            }
+        }
+        if (!$errors && $data['ends_at'] <= $data['starts_at']) {
+            $errors['ends_at']='The end time must be after the start time.';
+        }
+        if ($errors) throw \Illuminate\Validation\ValidationException::withMessages($errors);
+        return $data;
+    }
+
     public function createCampaign(Request $r)
     {
         $this->ability('advertising.manage');
@@ -433,12 +459,14 @@ final class AdminAdvertisingController extends Controller
             'name'=>['required','string','max:120'],
             'sponsor_id'=>['required','uuid','exists:ad_sponsors,id'],
             'creative_id'=>['required','uuid','exists:ad_creatives,id'],
-            'starts_at'=>['required','date'],
-            'ends_at'=>['required','date','after:starts_at'],
+            'schedule_timezone'=>['sometimes','required','string',Rule::in(AdvertisingCampaignTime::zones())],
+            'starts_at'=>['required','string','max:19'],
+            'ends_at'=>['required','string','max:19'],
             'priority'=>['required','integer','min:1','max:10'],
             'placements'=>['required','array','min:1','max:2'],
             'placements.*'=>['required',Rule::in(config('orbit_advertising.slots',[]))],
         ]);
+        $data=$this->normalizeCampaignSchedule($data);
         DB::transaction(function () use($data):void {
             $creative=DB::table('ad_creatives')->where('id',$data['creative_id'])->first();
             abort_unless($creative && $creative->sponsor_id===$data['sponsor_id']
@@ -469,12 +497,14 @@ final class AdminAdvertisingController extends Controller
             'name'=>['required','string','max:120'],
             'sponsor_id'=>['required','uuid','exists:ad_sponsors,id'],
             'creative_id'=>['required','uuid','exists:ad_creatives,id'],
-            'starts_at'=>['required','date'],
-            'ends_at'=>['required','date','after:starts_at'],
+            'schedule_timezone'=>['sometimes','required','string',Rule::in(AdvertisingCampaignTime::zones())],
+            'starts_at'=>['required','string','max:19'],
+            'ends_at'=>['required','string','max:19'],
             'priority'=>['required','integer','min:1','max:10'],
             'placements'=>['required','array','min:1','max:2'],
             'placements.*'=>['required',Rule::in(config('orbit_advertising.slots',[]))],
         ]);
+        $data=$this->normalizeCampaignSchedule($data);
         DB::transaction(function () use($campaign,$data):void {
             $old=DB::table('ad_campaigns')->where('id',$campaign)->lockForUpdate()->first();
             abort_unless($old && $old->status!=='archived'

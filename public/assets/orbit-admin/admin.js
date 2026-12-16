@@ -1,5 +1,23 @@
 (() => {
   'use strict';
+  // Detect the administrator's browser timezone, not the member's location.
+  // A server-rendered selector also works when JavaScript is unavailable.
+  const scheduleZone = document.querySelector('[data-campaign-timezone]');
+  if (scheduleZone && /^https?:$/.test(window.location.protocol)) {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('schedule_timezone')) {
+      try {
+        const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if (zone && zone !== scheduleZone.value &&
+            Array.from(scheduleZone.options).some(option => option.value === zone)) {
+          url.searchParams.set('schedule_timezone', zone);
+          window.location.replace(url.toString());
+        }
+      } catch {
+        // Keep the clearly labeled UTC fallback and manual selector.
+      }
+    }
+  }
   const shell = document.querySelector('[data-shell]');
   const menuButton = document.querySelector('[data-menu]');
   const syncMenu = (expanded) => {

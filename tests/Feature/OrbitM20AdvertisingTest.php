@@ -629,6 +629,56 @@ final class OrbitM20AdvertisingTest extends TestCase
         $this->get('/admin/advertising/audits')->assertForbidden();
     }
 
+    public function test_campaign_local_timezone_create_edit_display_and_validation(): void
+    {
+        [$sponsor,$creative,$existing]=$this->creativeReady();
+        $this->be($this->admin(['*']),'admin');
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-16 15:30:00','UTC'));
+        $data=[
+            'name'=>'Karachi schedule','sponsor_id'=>$sponsor,'creative_id'=>$creative,
+            'schedule_timezone'=>'Asia/Karachi',
+            'starts_at'=>'2026-12-16T20:00','ends_at'=>'2026-12-17T00:30:15',
+            'priority'=>5,'placements'=>['moments.promo'],
+            'reason'=>'Verify local scheduling conversion','confirm'=>'1',
+        ];
+        $this->post('/admin/advertising/campaigns',$data)->assertRedirect()->assertSessionHasNoErrors();
+        $campaign=DB::table('ad_campaigns')->where('name','Karachi schedule')->first();
+        $this->assertNotNull($campaign);
+        $this->assertSame('2026-12-16 15:00:00',$campaign->starts_at);
+        $this->assertSame('2026-12-16 19:30:15',$campaign->ends_at);
+        $this->get('/admin/advertising/campaigns?query='.$campaign->id.'&schedule_timezone=Asia%2FKarachi')
+            ->assertOk()->assertSee('Start (Asia/Karachi)')->assertSee('value="2026-12-16T20:00:00"',false)
+            ->assertSee('value="2026-12-17T00:30:15"',false);
+        $this->get('/admin/advertising/campaigns?query='.$campaign->id.'&schedule_timezone=America%2FNew_York')
+            ->assertOk()->assertSee('value="2026-12-16T10:00:00"',false);
+        $this->assertDatabaseHas('ad_campaigns',['id'=>$campaign->id,'starts_at'=>'2026-12-16 15:00:00']);
+        $this->post('/admin/advertising/campaigns/'.$campaign->id.'/edit',array_replace($data,[
+            'revision'=>1,'schedule_timezone'=>'America/New_York',
+            'starts_at'=>'2026-12-16T10:00:00','ends_at'=>'2026-12-16T14:30:15',
+        ]))->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('ad_campaigns',[
+            'id'=>$campaign->id,'revision'=>2,'starts_at'=>'2026-12-16 15:00:00','ends_at'=>'2026-12-16 19:30:15',
+        ]);
+        $this->post('/admin/advertising/campaigns/'.$campaign->id.'/transition',[
+            'revision'=>2,'status'=>'approved','reason'=>'Approve current local schedule','confirm'=>'1',
+        ])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('ad_campaigns',['id'=>$campaign->id,'status'=>'active']);
+        foreach ([
+            ['schedule_timezone'=>'Invalid/Zone','error'=>'schedule_timezone'],
+            ['starts_at'=>'2026-02-30T20:00','error'=>'starts_at'],
+            ['ends_at'=>'2026-12-16T19:00','error'=>'ends_at'],
+            ['schedule_timezone'=>'America/New_York','starts_at'=>'2026-03-08T02:30','error'=>'starts_at'],
+            ['schedule_timezone'=>'America/New_York','starts_at'=>'2026-11-01T01:30','error'=>'starts_at'],
+        ] as $invalid) {
+            $error=$invalid['error'];
+            unset($invalid['error']);
+            $this->post('/admin/advertising/campaigns',array_replace($data,$invalid))
+                ->assertRedirect()->assertSessionHasErrors($error);
+        }
+        $this->assertSame(1,DB::table('ad_campaigns')->where('name','Karachi schedule')->count());
+        $this->travelBack();
+    }
+
     public function test_campaign_edits_invalidate_approval_and_scheduled_state_is_time_scoped(): void
     {
         [$sponsor,$creative,$campaign]=$this->creativeReady();
