@@ -275,3 +275,280 @@ footer{padding-top:34px;padding-bottom:12px;font-size:10px;line-height:1.6}
 .admin-kv.form-grid .kv :is(input,select,textarea):focus{
   border-color:#9787eb;box-shadow:0 0 0 3px #eeeaff;
 }
+
+/* Shared operations forms — keep all existing actions, fields and permissions.
+   Apply Orbit's form controls to older templates without a form-grid wrapper. */
+.content {
+  --panel-gutter:24px;
+  --panel-gap:20px;
+}
+.content > .panel + :is(.panel,.two-col,.stat-grid),
+.content > :is(.two-col,.panel) + .panel {
+  margin-top:var(--panel-gap);
+}
+.content .panel-head > div,
+.content .form-grid > *,
+.content .admin-kv > *,
+.content .two-col > * { min-width:0; }
+.content .form-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.content .panel > .heading-actions:not(form) {
+  padding:0 var(--panel-gutter) var(--panel-gap);
+  flex-wrap:wrap;
+  align-items:center;
+}
+.content .panel > .heading-actions:not(form):first-child {
+  padding-top:var(--panel-gap);
+}
+.content .panel > .two-col { padding:0 var(--panel-gutter) var(--panel-gap); }
+.content .panel > .admin-guidance:first-child { margin-top:var(--panel-gap); }
+.content .panel > .kv {
+  margin:0 var(--panel-gutter) 12px;
+  padding:12px;
+  background:#f9fafe;
+  border-radius:9px;
+  overflow-wrap:anywhere;
+}
+.content .panel > .kv small {
+  display:block;color:#7b849b;font-size:10px;margin-bottom:5px;
+}
+.content .panel > .kv strong { font-size:13px;color:#1e2a41; }
+
+/* Shared fields, including native date, number, file and datalist controls.
+   Hidden fields and checkbox/radio controls intentionally keep native behavior. */
+.content form label {
+  color:#48536c;
+  font-size:11px;
+  font-weight:650;
+  line-height:1.5;
+  min-width:0;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+.content form :where(input:not([type=hidden],[type=checkbox],[type=radio],[type=submit],[type=button],[type=reset],[type=image]),select,textarea) {
+  display:block;
+  width:100%;
+  min-width:0;
+  max-width:100%;
+  min-height:40px;
+  padding:10px 12px;
+  border:1px solid #dfe4ed;
+  border-radius:9px;
+  background:#fff;
+  color:#22304a;
+  font-size:12px;
+  line-height:1.5;
+}
+.content form label:has(> :where(input:not([type=hidden],[type=checkbox],[type=radio]),select,textarea)) {
+  display:flex;
+  flex-direction:column;
+  justify-content:flex-start;
+  gap:7px;
+}
+.content form label > :where(input:not([type=hidden],[type=checkbox],[type=radio]),select,textarea) {
+  margin-top:0;
+}
+.content form :where(input:not([type=hidden],[type=checkbox],[type=radio]),select,textarea):focus {
+  outline:none;
+  border-color:#9787eb;
+  box-shadow:0 0 0 3px #eeeaff;
+}
+.content form textarea { resize:vertical; }
+.content form input[type=file] { padding:7px 9px; }
+.content form input[type=file]::file-selector-button {
+  font:inherit;
+  color:#394965;
+  border:1px solid #e3e8f0;
+  background:#fafbfe;
+  border-radius:6px;
+  margin-right:9px;
+  padding:5px 8px;
+  cursor:pointer;
+}
+.content form label:has(> input:is([type=checkbox],[type=radio])) {
+  display:flex;
+  flex-direction:row;
+  align-items:center;
+  gap:8px;
+  min-height:24px;
+}
+.content form input:is([type=checkbox],[type=radio]) {
+  display:inline-block;
+  flex:0 0 16px;
+  width:16px;
+  height:16px;
+  min-height:0;
+  margin:0;
+  padding:0;
+  accent-color:var(--purple);
+  box-shadow:none;
+}
+.content form input:is([type=checkbox],[type=radio]):focus-visible {
+  outline:2px solid var(--purple);
+  outline-offset:2px;
+}
+.content .btn {
+  max-width:100%;
+  white-space:normal;
+  text-align:center;
+  overflow-wrap:anywhere;
+}
+.content .btn:not(.primary,.secondary,.danger) {
+  color:#394965;background:#fff;border-color:#e3e8f0;
+}
+.content .form-actions { flex-wrap:wrap; }
+
+/* Panel forms use a responsive field grid; existing nested grids remain intact.
+   Exclude explicitly padded form panels and the existing account status form. */
+.content .panel:not(.form-panel) > form:not(.admin-filters,.heading-actions,[data-confirm],[method=get]),
+.content .panel > .two-col > form {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  align-items:start;
+  gap:16px 18px;
+  min-width:0;
+  padding:0 var(--panel-gutter) var(--panel-gap);
+}
+.content .panel > .two-col > form {
+  grid-template-columns:minmax(0,1fr);
+  padding:16px;
+  border:1px solid var(--admin-border);
+  border-radius:10px;
+}
+.content .panel:not(.form-panel) > form:not(.admin-filters,.heading-actions,[data-confirm],[method=get]) > :is(div,p,fieldset,button,.btn),
+.content .panel:not(.form-panel) > form:not(.admin-filters,.heading-actions,[data-confirm],[method=get]) > label:has(> :is(input[name=reason],textarea,input[name=confirm])) {
+  grid-column:1/-1;
+}
+.content .panel:not(.form-panel) > form:not(.admin-filters,.heading-actions,[data-confirm],[method=get]) > :is(button,.btn),
+.content .panel > .two-col > form > :is(button,.btn) { justify-self:start; }
+.content .panel > form > .admin-kv { padding:0; }
+.content .panel:not(.form-panel) > form:not([data-confirm]) > .form-actions { margin-top:0; }
+.content .panel > form + form:not(.admin-filters) {
+  border-top:1px solid var(--admin-border);
+  padding-top:var(--panel-gap);
+}
+.content .panel > .table-scroll + form:not(.admin-filters) { padding-top:var(--panel-gap); }
+.content .panel > .two-col > form > p { margin:0; }
+
+/* Filters share the established compact layout, including legacy heading-action forms. */
+.content .panel > form:is(.admin-filters,.heading-actions,[method=get]) {
+  display:flex;
+  align-items:flex-end;
+  flex-wrap:wrap;
+  gap:12px;
+  padding:0 var(--panel-gutter) var(--panel-gap);
+}
+.content .panel > form:is(.admin-filters,.heading-actions,[method=get]) label {
+  flex:0 1 auto;
+  min-width:0;
+  max-width:100%;
+}
+.content .panel > form:is(.admin-filters,.heading-actions,[method=get]) :is(input:not([type=hidden],[type=checkbox],[type=radio]),select) {
+  min-width:0;
+  max-width:100%;
+  font-size:11px;
+  min-height:40px;
+}
+.content .panel > form:is(.admin-filters,.heading-actions,[method=get]) label > input:not([type=hidden],[type=checkbox],[type=radio]) {
+  width:min(250px,100%);
+}
+.content .panel > form:is(.admin-filters,.heading-actions,[method=get]) > :is(input:not([type=hidden],[type=checkbox],[type=radio]),select) {
+  width:auto;
+  flex:0 1 auto;
+}
+
+/* Table actions stack within their column; long IDs stay inside scrollable tables. */
+.content .table-scroll { max-width:100%; }
+.content .table-scroll td {
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+.content .table-scroll td:has(form) { vertical-align:top; }
+.content .table-scroll td form {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:11px;
+  width:100%;
+  min-width:220px;
+  max-width:360px;
+  white-space:normal;
+}
+.content .table-scroll td[colspan] form {
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  min-width:0;
+  max-width:none;
+  align-items:start;
+}
+.content .table-scroll td[colspan] form > :is(button,.btn),
+.content .table-scroll td[colspan] form > label:has(> input[name=confirm]) { grid-column:1/-1; }
+.content .table-scroll td form > :is(button,.btn) { justify-self:start; }
+.content .table-scroll td details {
+  margin:0 0 12px;
+  min-width:220px;
+  max-width:360px;
+}
+.content .table-scroll td details summary {
+  cursor:pointer;
+  font-weight:650;
+  color:var(--purple);
+  padding:8px 0;
+}
+.content .table-scroll td details[open] > form { margin-top:8px; }
+.content .table-scroll td form + form,
+.content .table-scroll td form + details {
+  margin-top:14px;
+  padding-top:14px;
+  border-top:1px solid var(--admin-border);
+}
+
+/* Laravel's default paginator is Tailwind-shaped but Admin loads only its own CSS. */
+.content .panel nav[role=navigation][aria-label] {
+  padding:14px var(--panel-gutter);
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:10px;
+  border-top:1px solid var(--admin-border);
+}
+.content .panel .admin-pagination nav[role=navigation][aria-label] { padding:0;border-top:0; }
+.content .panel nav[role=navigation] > .hidden { display:none; }
+.content .panel nav[role=navigation] > .flex { display:flex;gap:8px;flex-wrap:wrap; }
+.content .panel nav[role=navigation] :is(a,span[aria-disabled=true] > span) {
+  display:inline-flex;align-items:center;justify-content:center;
+  min-height:34px;padding:7px 12px;border:1px solid var(--admin-border);
+  border-radius:8px;color:#394965;font-size:12px;font-weight:650;
+}
+.content .panel nav[role=navigation] svg { width:16px;height:16px; }
+@media(min-width:761px) {
+  .content .panel nav[role=navigation]:has(> .hidden) > .flex { display:none; }
+  .content .panel nav[role=navigation] > .hidden {
+    display:flex;justify-content:space-between;align-items:center;
+    flex-wrap:wrap;gap:12px;width:100%;
+  }
+  .content .panel nav[role=navigation] > .hidden p { margin:0;font-size:11px;color:var(--admin-muted); }
+  .content .panel nav[role=navigation] span[aria-current=page] > span {
+    display:inline-flex;min-height:34px;align-items:center;
+    padding:7px 12px;color:var(--purple);background:var(--purple-soft);
+    border-radius:8px;font-weight:700;
+  }
+}
+@media(max-width:1250px) {
+  .content .panel:not(.form-panel) > form:not(.admin-filters,.heading-actions,[data-confirm],[method=get]) {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+}
+@media(max-width:600px) {
+  .content { --panel-gutter:18px;--panel-gap:18px; }
+  .content .form-grid,
+  .content .panel:not(.form-panel) > form:not(.admin-filters,.heading-actions,[data-confirm],[method=get]),
+  .content .table-scroll td[colspan] form {
+    grid-template-columns:minmax(0,1fr);
+  }
+  .content .panel > form:is(.admin-filters,.heading-actions,[method=get]) label {
+    flex:1 1 100%;width:100%;
+  }
+  .content .panel > form:is(.admin-filters,.heading-actions,[method=get]) label > input:not([type=hidden],[type=checkbox],[type=radio]),
+  .content .panel > form:is(.admin-filters,.heading-actions,[method=get]) > :is(input:not([type=hidden],[type=checkbox],[type=radio]),select) {
+    width:100%;flex:1 1 100%;
+  }
+}
