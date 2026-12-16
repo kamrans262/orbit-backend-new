@@ -179,6 +179,12 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('throttle:orbit-route-8');
         // Encrypted per-device messaging: all payloads are ciphertext only.
         // No fake realtime, plaintext transport or universal Circle membership grant.
+        $backup=\App\Modules\Backup\Http\Controllers\BackupController::class;
+        Route::get('/me/backup/media-keys',[$backup,'mediaKeys'])->middleware('throttle:orbit-route-30');
+        Route::post('/me/backup/request',[$backup,'requestCode'])->middleware('throttle:orbit-route-8');
+        Route::post('/me/backup/verify',[$backup,'verifyCode'])->middleware('throttle:orbit-route-12');
+        Route::post('/me/backup/restore-media',[$backup,'restoreMedia'])->middleware('throttle:orbit-route-40');
+        Route::post('/me/backup/restore-messages',[$backup,'restoreMessages'])->middleware('throttle:orbit-route-40');
         Route::get('/messaging/capabilities',[MessagingController::class,'capabilities']);
         Route::get('/me/messaging/devices',[MessagingController::class,'myDevices']);
         Route::post('/me/messaging/keys',[MessagingController::class,'registerKeys'])

@@ -306,8 +306,13 @@ final class MessagingEnvelopeService
         abort_unless(Schema::hasTable('messaging_redactions'),503,
             'Private message deletion synchronization requires migration.');
         DB::transaction(function()use($id,$conversation,$sender):void{
+            DB::table('messaging_messages')->where('id',$id)->lockForUpdate()->first();
             $targets=DB::table('messaging_envelopes')
                 ->where('message_id',$id)->pluck('recipient_device_id');
+            if(Schema::hasTable('orbit_backup_restored_messages')){
+                $targets=$targets->merge(DB::table('orbit_backup_restored_messages')->where('message_id',$id)
+                    ->pluck('recipient_device_id'))->unique();
+            }
             foreach($targets as $device){
                 DB::table('messaging_redactions')->insertOrIgnore([
                     'conversation_id'=>$conversation->id,

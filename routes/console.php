@@ -254,3 +254,9 @@ Artisan::command('orbit:advertising:campaigns', function () {
     $this->info('Advertising campaign calendar transitions: '.$count);
 })->purpose('Activate due scheduled campaigns and complete expired campaigns');
 Schedule::command('orbit:advertising:campaigns')->everyMinute()->withoutOverlapping();
+
+\Illuminate\Support\Facades\Schedule::call(function(){
+    if(!\Illuminate\Support\Facades\Schema::hasTable('orbit_backup_challenges'))return;
+    \Illuminate\Support\Facades\DB::table('orbit_backup_challenges')
+        ->where('created_at','<',now()->subDay())->delete();
+})->name('orbit-backup-challenge-prune')->daily()->withoutOverlapping();
