@@ -25,7 +25,8 @@ final class PlanController extends Controller
         return [
             'title'=>[$required,'string','min:1','max:120'],
             'description'=>['sometimes','nullable','string','max:4000'],
-            'starts_at'=>[$required,'date'],
+            'starts_at'=>['sometimes','nullable','date'],
+            'unscheduled'=>['sometimes','boolean'],
             'ends_at'=>['sometimes','nullable','date'],
             'place_label'=>['sometimes','nullable','string','max:160'],
             'place_ref'=>['sometimes','nullable','string','max:255'],

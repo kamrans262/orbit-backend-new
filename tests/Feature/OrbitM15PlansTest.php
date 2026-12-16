@@ -92,6 +92,48 @@ final class OrbitM15PlansTest extends TestCase
         $this->withToken($visitorToken)->getJson('/api/v1/plans/discover')->assertOk()->assertJsonCount(0,'data');
     }
 
+    public function test_unscheduled_public_plan_stays_open_until_cancelled(): void
+    {
+        [$owner,,$token]=$this->principal();
+        [$guest,,$guestToken]=$this->principal();
+        $body=$this->sample();
+        unset($body['starts_at'],$body['ends_at']);
+        $body['visibility']='public';$body['unscheduled']=true;
+        $id=$this->withToken($token)->postJson('/api/v1/plans',$body)
+            ->assertCreated()->assertJsonPath('data.unscheduled',true)->json('data.id');
+        $this->assertDatabaseMissing('plan_reminder_jobs',['plan_id'=>$id]);
+        $this->travel(2)->days();
+        $this->withToken($guestToken)->getJson('/api/v1/plans/discover')
+            ->assertOk()->assertJsonPath('data.0.id',$id);
+        $this->withToken($token)->getJson('/api/v1/plans?tab=upcoming')
+            ->assertOk()->assertJsonPath('data.0.id',$id);
+        $this->withToken($token)->postJson('/api/v1/plans',$body)->assertOk();
+        $this->withToken($guestToken)->postJson('/api/v1/plans/'.$id.'/join-public',['confirmation'=>'JOIN'])->assertOk();
+        $this->withToken($token)->postJson('/api/v1/plans/'.$id.'/cancel',['revision'=>1])->assertOk();
+        $this->withToken($guestToken)->getJson('/api/v1/plans?tab=past')
+            ->assertOk()->assertJsonPath('data.0.id',$id);
+        $this->withToken($token)->getJson('/api/v1/plans?tab=upcoming')->assertOk()->assertJsonCount(0,'data');
+        $this->travelBack();
+    }
+
+    public function test_scheduled_public_plan_is_open_until_end(): void
+    {
+        [$owner,,$token]=$this->principal();
+        [$guest,,$guestToken]=$this->principal();
+        $body=array_merge($this->sample(),[
+            'visibility'=>'public','starts_at'=>now()->addHour()->toIso8601String(),
+            'ends_at'=>now()->addHours(3)->toIso8601String(),
+        ]);
+        $id=$this->withToken($token)->postJson('/api/v1/plans',$body)->assertCreated()->json('data.id');
+        $this->travel(2)->hours();
+        $this->withToken($guestToken)->getJson('/api/v1/plans/discover')->assertOk()->assertJsonPath('data.0.id',$id);
+        $this->withToken($token)->getJson('/api/v1/plans?tab=upcoming')->assertOk()->assertJsonPath('data.0.id',$id);
+        $this->travel(2)->hours();
+        $this->withToken($guestToken)->getJson('/api/v1/plans/discover')->assertOk()->assertJsonCount(0,'data');
+        $this->withToken($token)->getJson('/api/v1/plans?tab=past')->assertOk()->assertJsonPath('data.0.id',$id);
+        $this->travelBack();
+    }
+
     public function test_profile_places_filter_preserves_plan_and_participant_authorization(): void
     {
         [$owner,,$token]=$this->principal();

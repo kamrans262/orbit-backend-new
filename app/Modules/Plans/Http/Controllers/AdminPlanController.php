@@ -31,8 +31,7 @@ final class AdminPlanController extends Controller
         if($ready){
             $counts=[
                 'total'=>DB::table('plans')->count(),
-                'upcoming'=>DB::table('plans')->where('status','scheduled')
-                    ->where('starts_at','>=',now())->count(),
+                'upcoming'=>PlanPolicy::openQuery(DB::table('plans'))->count(),
                 'cancelled'=>DB::table('plans')->where('status','cancelled')->count(),
                 'invitees'=>DB::table('plan_invitees')->count(),
                 'queued'=>DB::table('plan_reminder_jobs')->whereIn('state',['pending','retry'])->count(),

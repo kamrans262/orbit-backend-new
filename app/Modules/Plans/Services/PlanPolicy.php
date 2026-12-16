@@ -119,10 +119,41 @@ final class PlanPolicy
         return $row;
     }
 
+    // Private plans keep their original start-time cutoff. Public plans can
+    // remain open through their end time or until explicitly cancelled.
+    public static function isOpen(object $plan): bool
+    {
+        if ($plan->status !== 'scheduled') return false;
+        if (($plan->visibility ?? 'private') === 'public') {
+            if ((bool)($plan->unscheduled ?? false)) return true;
+            if ($plan->ends_at !== null) return now()->lt($plan->ends_at);
+        }
+        return now()->lt($plan->starts_at);
+    }
+
+    public static function openQuery($query, string $prefix = '')
+    {
+        return $query->where($prefix.'status','scheduled')
+            ->where(function($q) use ($prefix) {
+                $q->where(function($public) use ($prefix) {
+                    $public->where($prefix.'visibility','public')
+                        ->where(function($x) use ($prefix) {
+                            $x->where($prefix.'unscheduled',true)
+                                ->orWhere($prefix.'ends_at','>',now())
+                                ->orWhere(fn($y)=>$y->whereNull($prefix.'ends_at')
+                                    ->where($prefix.'starts_at','>',now()));
+                        });
+                })->orWhere(function($private) use ($prefix) {
+                    $private->where($prefix.'visibility','private')
+                        ->where($prefix.'starts_at','>',now());
+                });
+            });
+    }
+
     public function editable(object $plan,string $user): void
     {
         abort_unless($plan->organizer_id===$user,403,'Organizer permission required.');
-        abort_unless($plan->status==='scheduled' && now()->lt($plan->starts_at),409,
+        abort_unless(self::isOpen($plan),409,
             'Past or cancelled plans are read-only.');
     }
 }

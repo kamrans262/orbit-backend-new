@@ -48,7 +48,7 @@ final class PlanService
     private function reminders(object $plan): void
     {
         if(!$this->policy->control('reminders_enabled') || $plan->status!=='scheduled'
-            || !now()->lt($plan->starts_at)) return;
+            || (bool)($plan->unscheduled ?? false) || !now()->lt($plan->starts_at)) return;
         foreach(array_unique($this->recipients($plan)) as $user) {
             foreach($this->offsets($user) as $offset) {
                 $due=Carbon::parse($plan->starts_at)->subMinutes($offset);
@@ -116,18 +116,23 @@ final class PlanService
         abort_unless($this->policy->control('creation_enabled'),403,'Plan creation paused.');
         $circles=array_values(array_unique($input['circle_ids']??[]));
         $people=array_values(array_unique($input['invitee_ids']??[]));
-        $starts=$this->utc($input['starts_at']);
+        $visibility=$input['visibility']??'private';
+        abort_unless(in_array($visibility,['public','private'],true),422);
+        $unscheduled=(bool)($input['unscheduled']??false);
+        abort_if($unscheduled && $visibility!=='public',422,'Only public plans may be unscheduled.');
+        abort_if(!$unscheduled && empty($input['starts_at']),422,'Choose a start time.');
+        $starts=$unscheduled?null:$this->utc($input['starts_at']);
         $ends=isset($input['ends_at']) && $input['ends_at']!==null
             ? $this->utc($input['ends_at']) : null;
         // An idempotent offline retry may arrive after the original start.
         $existing=DB::table('plans')->where('organizer_id',$actor)
             ->where('client_id',$input['client_id'])->exists();
-        abort_unless(($existing || Carbon::parse($starts)->isFuture())
-            && ($ends===null || $ends>$starts),422,'Invalid plan schedule.');
-        $visibility=$input['visibility']??'private';
-        abort_unless(in_array($visibility,['public','private'],true),422);
+        abort_unless($unscheduled ? $ends===null :
+            (($existing || Carbon::parse($starts)->isFuture()) && ($ends===null || $ends>$starts)),
+            422,'Invalid plan schedule.');
         $normalized=[
             ...($visibility==='public'?['visibility'=>'public']:[]),
+            ...($unscheduled?['unscheduled'=>true]:[]),
             'title'=>trim($input['title']),
             'description'=>trim($input['description']??''),
             'starts_at'=>$starts,'ends_at'=>$ends,
@@ -145,7 +150,8 @@ final class PlanService
                 'id'=>$id,'organizer_id'=>$actor,'client_id'=>$input['client_id'],
                 'payload_hash'=>$hash,
                 'title'=>$normalized['title'],'description'=>$normalized['description'],
-                'starts_at'=>$normalized['starts_at'],'ends_at'=>$normalized['ends_at'],
+                'starts_at'=>$normalized['starts_at']??now()->utc(),'ends_at'=>$normalized['ends_at'],
+                'unscheduled'=>$normalized['unscheduled']??false,
                 'place_label'=>$normalized['place_label']?:null,
                 'place_ref'=>$normalized['place_ref'],
                 'place_lat'=>$normalized['place_lat'],'place_lng'=>$normalized['place_lng'],
@@ -178,6 +184,7 @@ final class PlanService
         $data=[
             'id'=>$plan->id,'title'=>$plan->title,'description'=>$plan->description,'visibility'=>$plan->visibility??'private',
             'starts_at'=>Carbon::parse($plan->starts_at)->utc()->toIso8601String(),
+            'unscheduled'=>(bool)($plan->unscheduled??false),
             'ends_at'=>$plan->ends_at?Carbon::parse($plan->ends_at)->utc()->toIso8601String():null,
             'place'=>[
                 'label'=>$plan->place_label,'ref'=>$plan->place_ref,
@@ -188,8 +195,7 @@ final class PlanService
             'organizer'=>DB::table('orbit_users')->where('id',$plan->organizer_id)
                 ->first(['id','display_name']),
             'my_rsvp'=>$state,
-            'can_edit'=>$plan->organizer_id===$viewer && $plan->status==='scheduled'
-                && now()->lt($plan->starts_at),
+            'can_edit'=>$plan->organizer_id===$viewer && PlanPolicy::isOpen($plan),
         ];
         if($participants)$data['participants']=$this->participants($plan,$viewer);
         return $data;
@@ -223,8 +229,8 @@ final class PlanService
     public function discover(string $actor,int $limit): array
     {
         if (!(bool) config('orbit_plans.public_discovery_enabled',true)) return [];
-        $rows=DB::table('plans as p')->join('orbit_users as u','u.id','=','p.organizer_id')
-            ->where('p.visibility','public')->where('p.status','scheduled')->where('p.starts_at','>',now())
+        $rows=PlanPolicy::openQuery(DB::table('plans as p')->join('orbit_users as u','u.id','=','p.organizer_id'),'p.')
+            ->where('p.visibility','public')
             ->where('p.organizer_id','<>',$actor)->where('u.status','active')->whereNull('u.deletion_requested_at')
             ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('plan_invitees as i')->whereColumn('i.plan_id','p.id')->where('i.user_id',$actor))
             ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('blocks as b')->where(fn($x)=>$x
@@ -234,6 +240,7 @@ final class PlanService
         return $rows->map(fn($p)=>[
             'id'=>$p->id,'title'=>$p->title,'description'=>$p->description,
             'starts_at'=>Carbon::parse($p->starts_at)->utc()->toIso8601String(),
+            'unscheduled'=>(bool)($p->unscheduled??false),
             'ends_at'=>$p->ends_at?Carbon::parse($p->ends_at)->utc()->toIso8601String():null,
             'place'=>['label'=>$p->place_label],'status'=>$p->status,'revision'=>(int)$p->revision,
             'visibility'=>'public','organizer'=>['id'=>$p->organizer_id,'display_name'=>'Orbit member'],
@@ -246,7 +253,7 @@ final class PlanService
         abort_unless((bool) config('orbit_plans.public_discovery_enabled',true),403,'Public Plan joining is paused.');
         return DB::transaction(function()use($id,$actor):array{
             $plan=DB::table('plans')->where('id',$id)->where('visibility','public')->lockForUpdate()->first();
-            abort_unless($plan&&$plan->status==='scheduled'&&now()->lt($plan->starts_at)
+            abort_unless($plan&&PlanPolicy::isOpen($plan)
                 &&$this->policy->allowedParticipant($plan,$actor,[]),404,'Plan unavailable.');
             $existing=DB::table('plan_invitees')->where('plan_id',$id)->where('user_id',$actor)->lockForUpdate()->first();
             if($existing&&$existing->state==='left')abort(409,'A new invitation is required to rejoin.');
@@ -282,9 +289,18 @@ final class PlanService
                         ->whereColumn('pp.plan_id','p.id')->where('pp.user_id',$placesProfile)
                         ->where('pp.state','joined')));
         }
-        if($tab==='upcoming')$query->where('p.status','scheduled')->where('p.starts_at','>=',now());
-        else $query->where(fn($q)=>$q->where('p.starts_at','<',now())
-            ->orWhere('p.status','cancelled'));
+        if($tab==='upcoming')PlanPolicy::openQuery($query,'p.');
+        else $query->where(function($q) {
+            $q->where('p.status','cancelled')->orWhere(function($closed) {
+                $closed->where('p.status','scheduled')->where('p.unscheduled',false)
+                    ->where(function($x) {
+                        $x->where(fn($y)=>$y->where('p.visibility','public')->whereNotNull('p.ends_at')
+                            ->where('p.ends_at','<=',now()))
+                          ->orWhere(fn($y)=>$y->where(fn($z)=>$z->where('p.visibility','private')
+                            ->orWhereNull('p.ends_at'))->where('p.starts_at','<=',now()));
+                    });
+            });
+        });
         if($cursor) {
             $raw=base64_decode(strtr($cursor,'-_','+/'),true);
             $parts=is_string($raw)?explode('|',$raw):[];
@@ -322,15 +338,24 @@ final class PlanService
             abort_unless($plan && $this->policy->canViewRecord($plan,$actor),404);
             $this->policy->editable($plan,$actor);
             abort_unless((int)$input['revision']===(int)$plan->revision,409,'Plan has changed.');
+            $unscheduled=(bool)($input['unscheduled']??$plan->unscheduled??false);
+            abort_if($unscheduled && $plan->visibility!=='public',422,'Only public plans may be unscheduled.');
             $start=isset($input['starts_at'])?$this->utc($input['starts_at']):$plan->starts_at;
             $end=array_key_exists('ends_at',$input)?($input['ends_at']
                 ?$this->utc($input['ends_at']):null):$plan->ends_at;
-            abort_unless(Carbon::parse($start)->isFuture()
-                && ($end===null || $end>$start),422,'Invalid plan schedule.');
+            if($unscheduled){
+                abort_if($end!==null,422,'Choose a start before setting an end.');
+                $start=$plan->starts_at; // stable ordering for open plans
+            } else {
+                $sameOngoing=$plan->visibility==='public' && !(bool)$plan->unscheduled
+                    && $start===$plan->starts_at && $end!==null && Carbon::parse($end)->isFuture();
+                abort_unless((Carbon::parse($start)->isFuture() || $sameOngoing)
+                    && ($end===null || $end>$start),422,'Invalid plan schedule.');
+            }
             $updates=['revision'=>(int)$plan->revision+1,'updated_at'=>now()];
             foreach(['title','description','place_label','place_ref','place_lat','place_lng'] as $field)
                 if(array_key_exists($field,$input))$updates[$field]=$input[$field];
-            $updates['starts_at']=$start;$updates['ends_at']=$end;
+            $updates['starts_at']=$start;$updates['ends_at']=$end;$updates['unscheduled']=$unscheduled;
             DB::table('plans')->where('id',$id)->update($updates);
             $plan=DB::table('plans')->where('id',$id)->first();
             DB::table('plan_reminder_jobs')->where('plan_id',$id)
@@ -389,7 +414,7 @@ final class PlanService
     {
         DB::transaction(function()use($id,$admin,$reason):void{
             $plan=DB::table('plans')->where('id',$id)->lockForUpdate()->first();
-            abort_unless($plan && $plan->status==='scheduled' && now()->lt($plan->starts_at),
+            abort_unless($plan && PlanPolicy::isOpen($plan),
                 409,'This plan cannot be cancelled.');
             $this->cancelRecord($plan);
             DB::table('plan_admin_audits')->insert([
@@ -403,7 +428,7 @@ final class PlanService
     {
         return DB::transaction(function()use($id,$actor,$state):array{
             $plan=DB::table('plans')->where('id',$id)->lockForUpdate()->first();
-            abort_unless($plan && $plan->status==='scheduled' && now()->lt($plan->starts_at),409,
+            abort_unless($plan && PlanPolicy::isOpen($plan),409,
                 'Plan can no longer accept responses.');
             $invite=DB::table('plan_invitees')->where('plan_id',$id)
                 ->where('user_id',$actor)->lockForUpdate()->first();
@@ -456,7 +481,7 @@ final class PlanService
             if($enabled){
                 $ids=DB::table('plans as p')->leftJoin('plan_invitees as i',function($join)use($user){
                     $join->on('i.plan_id','=','p.id')->where('i.user_id','=',$user);
-                })->where('p.status','scheduled')->where('p.starts_at','>',now())
+                })->where('p.status','scheduled')->where('p.unscheduled',false)->where('p.starts_at','>',now())
                     ->where(fn($q)=>$q->where('p.organizer_id',$user)
                         ->orWhere('i.state','joined'))
                     ->limit(100)->pluck('p.id');

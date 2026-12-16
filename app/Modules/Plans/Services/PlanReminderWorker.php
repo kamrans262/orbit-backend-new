@@ -86,7 +86,7 @@ final class PlanReminderWorker
             },3);
             if(!$job)continue;
             $plan=DB::table('plans')->where('id',$job->plan_id)->first();
-            $canSend=$plan && $plan->status==='scheduled'
+            $canSend=$plan && !(bool)($plan->unscheduled??false) && $plan->status==='scheduled'
                 && (int)$plan->revision===(int)$job->plan_revision
                 && Carbon::parse($job->due_at)->gte(now()->subMinutes(5))
                 && $this->policy->canViewRecord($plan,$job->user_id)
