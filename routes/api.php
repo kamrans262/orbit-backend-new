@@ -377,6 +377,8 @@ Route::prefix('v1')->group(function (): void {
         Route::get('/moments', [MomentController::class,'feed'])->middleware('throttle:orbit-route-45');
         Route::get('/moments/rail', [MomentController::class,'rail'])->middleware('throttle:orbit-route-45');
         Route::get('/moments/revisions', [MomentController::class,'revisions'])->middleware('throttle:orbit-route-40');
+        Route::get('/me/moments/friend-sync', [\App\Modules\Moments\Http\Controllers\MomentFriendSyncController::class,'pending'])->middleware('throttle:orbit-route-20');
+        Route::post('/moments/{moment}/friend-sync', [\App\Modules\Moments\Http\Controllers\MomentFriendSyncController::class,'add'])->whereUuid('moment')->middleware('throttle:orbit-route-20');
         Route::get('/moments/report-evidence-policy', [MomentInteractionController::class,'evidencePolicy'])->middleware('throttle:orbit-route-20');
         Route::get('/me/moments/notifications', [MomentNotificationController::class,'index'])->middleware('throttle:orbit-route-20');
         Route::get('/me/moments/notifications/muted-circles', [MomentNotificationController::class,'mutedCircles'])->middleware('throttle:orbit-route-20');

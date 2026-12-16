@@ -72,6 +72,52 @@ final class OrbitM7MomentsTest extends TestCase
         return $media;
     }
 
+    public function test_new_friend_sync_is_owner_only_and_adds_only_encrypted_active_all_friends_access(): void
+    {
+        [$owner,$device,$token]=$this->principal();
+        [$original,$originalDevice,$originalToken]=$this->principal();
+        [$new,$newDevice,$newToken]=$this->principal();
+        $makeFriend=function($friend)use($owner){
+            $ids=[$owner->id,$friend->id];sort($ids,SORT_STRING);
+            DB::table('friendships')->insert(['user_low_id'=>$ids[0],'user_high_id'=>$ids[1],'created_at'=>now()]);
+        };
+        $makeFriend($original);
+        $media=$this->readyPrivateMedia($owner,$device);
+        $this->withToken($token)->patchJson('/api/v1/me/preferences/privacy',[
+            'moment_default_audience'=>'All Friends',
+        ])->assertOk();
+        $envelopes=function($recipientDevice){
+            return array_map(fn($variant)=>['device_id'=>$recipientDevice->id,'variant'=>$variant,
+                'key_version'=>'v1','algorithm'=>'x25519-hkdfsha256-aes256gcm-v1',
+                'wrapped_key_ciphertext'=>str_repeat('E',80)],['original','thumbnail']);
+        };
+        $this->withToken($token)->withHeader('Idempotency-Key',(string)Str::uuid())
+            ->postJson('/api/v1/media/'.$media.'/grants',[
+                'audience_kind'=>'accepted_friends','target_ids'=>[],
+                'key_envelopes'=>$envelopes($originalDevice),
+            ])->assertCreated();
+        $id=$this->withToken($token)->withHeader('Idempotency-Key',(string)Str::uuid())
+            ->postJson('/api/v1/moments',[
+                'client_id'=>(string)Str::uuid(),'media_id'=>$media,
+                'audience_kind'=>'accepted_friends','target_ids'=>[],
+            ])->assertCreated()->json('data.moment_id');
+        $makeFriend($new);
+        $sync='/api/v1/moments/'.$id.'/friend-sync';
+        $body=['recipient_id'=>$new->id,'revision'=>1,'key_envelopes'=>$envelopes($newDevice)];
+        $this->withToken($newToken)->getJson('/api/v1/moments/rail')->assertOk()->assertJsonCount(0,'data.items');
+        $this->withToken($newToken)->postJson($sync,$body)->assertNotFound();
+        $this->withToken($token)->getJson('/api/v1/me/moments/friend-sync')
+            ->assertOk()->assertJsonPath('data.items.0.recipient_id',$new->id);
+        $this->withToken($token)->postJson($sync,array_replace($body,['key_envelopes'=>$envelopes($originalDevice)]))->assertStatus(409);
+        $this->withToken($token)->postJson($sync,$body)->assertOk()->assertJsonPath('data.added',true);
+        $this->withToken($token)->postJson($sync,$body)->assertOk()->assertJsonPath('data.added',false);
+        $this->withToken($newToken)->getJson('/api/v1/moments/rail')->assertOk()->assertJsonPath('data.items.0.id',$id);
+        $this->withToken($originalToken)->getJson('/api/v1/moments/'.$id)->assertOk();
+        $this->withToken($token)->getJson('/api/v1/me/moments/friend-sync')->assertOk()->assertJsonCount(0,'data.items');
+        DB::table('moments')->where('id',$id)->update(['view_expires_at'=>now()->subSecond()]);
+        $this->withToken($token)->postJson($sync,$body)->assertNotFound();
+    }
+
     public function test_everyone_public_keys_require_consent_and_remain_scoped_to_live_public_media(): void
     {
         [$owner,$device,$token]=$this->principal();
