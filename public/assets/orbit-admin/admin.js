@@ -18,6 +18,39 @@
       }
     }
   }
+  const quickCampaign = document.querySelector('[data-quick-campaign]');
+  if (quickCampaign) {
+    const sponsorMode = quickCampaign.querySelector('[data-sponsor-mode]');
+    const sponsor = quickCampaign.querySelector('[data-sponsor-select]');
+    const creativeMode = quickCampaign.querySelector('[data-creative-mode]');
+    const creative = quickCampaign.querySelector('[data-creative-select]');
+    const syncFields = (attribute, mode) => {
+      quickCampaign.querySelectorAll('[' + attribute + ']').forEach(group => {
+        const active = group.getAttribute(attribute) === mode;
+        group.hidden = !active;
+        group.querySelectorAll('input,select,textarea').forEach(field => {
+          field.disabled = !active;
+          field.required = active && field.hasAttribute('data-required');
+        });
+      });
+    };
+    const syncCampaign = () => {
+      const newSponsor = sponsorMode.value === 'new';
+      const existingOption = creativeMode.querySelector('option[value="existing"]');
+      existingOption.disabled = newSponsor;
+      if (newSponsor) creativeMode.value = 'new';
+      Array.from(creative.options).forEach(option => {
+        const available = !option.value || (!newSponsor && option.dataset.sponsor === sponsor.value);
+        option.hidden = !available;
+        option.disabled = !available;
+      });
+      if (creative.selectedOptions[0]?.disabled) creative.value = '';
+      syncFields('data-sponsor-fields', sponsorMode.value);
+      syncFields('data-creative-fields', creativeMode.value);
+    };
+    [sponsorMode,sponsor,creativeMode].forEach(field => field.addEventListener('change', syncCampaign));
+    syncCampaign();
+  }
   const shell = document.querySelector('[data-shell]');
   const menuButton = document.querySelector('[data-menu]');
   const syncMenu = (expanded) => {

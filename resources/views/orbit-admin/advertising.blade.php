@@ -200,8 +200,12 @@
   <p class="record-note">Current timezone: <strong>{{ $scheduleTimezone }}</strong>. If browser detection is unavailable, select your timezone here before entering campaign dates.</p>
 </section>
   @if(auth()->guard('admin')->user()?->canPerform('advertising.manage'))
+  @if($canSelfApprove)
+    @include('orbit-admin.partials.advertising-quick-campaign')
+  @endif
 <section class="panel">
-  <div class="panel-head"><div><h2>Create campaign</h2><p>Choose an approved creative, schedule and placements.</p></div></div>
+  @if($canSelfApprove)<details class="record-action"><summary>Advanced: create a draft only</summary>@endif
+  <div class="panel-head"><div><h2>Create campaign draft</h2><p>Choose an approved creative, schedule and placements.</p></div></div>
   <form method="post" action="{{ route('orbit.admin.advertising.campaigns.create') }}">@csrf
     <label>Campaign name<input name="name" required maxlength="120"></label>
     <label>Sponsor<input name="sponsor_id" list="advertising-sponsor-choices" maxlength="36" required placeholder="Sponsor UUID from directory"></label>
@@ -216,6 +220,7 @@
     <label><input type="checkbox" name="confirm" value="1" required> Confirm draft creation</label>
     <button class="btn primary">Create Campaign Draft</button>
   </form>
+  @if($canSelfApprove)</details>@endif
 </section>
   @endif
 <section class="panel">

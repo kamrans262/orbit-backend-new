@@ -56,6 +56,8 @@ final class AdminAdvertisingController extends Controller
         $sponsors=collect(); $creatives=collect(); $campaigns=collect();
         $slots=collect(); $daily=collect(); $audits=collect(); $campaignPlacements=collect();
         $sponsorChoices=collect(); $creativeChoices=collect();
+        $quickSponsors=collect(); $quickCreatives=collect(); $quickSlots=collect();
+        $quickDeliveryAvailable=false;
         $scheduleTimezone='UTC';
         if ($area==='campaigns') {
             $scheduleTimezone=request()->validate([
@@ -132,6 +134,21 @@ final class AdminAdvertisingController extends Controller
                 $creativeChoices=DB::table('ad_creatives')->where('status','approved')
                     ->orderByDesc('created_at')->orderByDesc('id')->limit(50)->get(['id','title','sponsor_id']);
             }
+            if ($area==='campaigns' && $canSelfApprove) {
+                // Named selectors cover the entire eligible directory, not only
+                // the 50 suggestions in the legacy UUID-based draft editor.
+                $quickSponsors=DB::table('ad_sponsors')->where('status','verified')
+                    ->where('verification_status','verified')->whereNull('archived_at')
+                    ->orderBy('display_name')->orderBy('id')->get(['id','display_name','approved_domain']);
+                $quickCreatives=DB::table('ad_creatives as a')
+                    ->join('ad_sponsors as s','s.id','=','a.sponsor_id')
+                    ->where('a.status','approved')->where('s.status','verified')
+                    ->where('s.verification_status','verified')->whereNull('s.archived_at')
+                    ->orderBy('s.display_name')->orderBy('a.title')->orderBy('a.id')
+                    ->get(['a.id','a.title','a.sponsor_id','a.revision','s.display_name as sponsor_name']);
+                $quickSlots=DB::table('ad_placements')->get()->keyBy('key');
+                $quickDeliveryAvailable=$this->policy->available();
+            }
             if ($area==='placements') $slots=DB::table('ad_placements')->orderBy('key')->get();
             if ($area==='analytics') $daily=DB::table('ad_daily_aggregates')
                 ->when($filters['from']??null,fn($q,$v)=>$q->where('day_utc','>=',$v))
@@ -146,7 +163,7 @@ final class AdminAdvertisingController extends Controller
         }
         return response()->view('orbit-admin.advertising',
             compact('area','ready','counts','sponsors','creatives','campaigns',
-                'slots','daily','audits','campaignPlacements','sponsorChoices','creativeChoices','canSelfApprove','scheduleTimezone'))->header('Cache-Control','private, no-store');
+                'slots','daily','audits','campaignPlacements','sponsorChoices','creativeChoices','canSelfApprove','scheduleTimezone','quickSponsors','quickCreatives','quickSlots','quickDeliveryAvailable'))->header('Cache-Control','private, no-store');
     }
 
     public function overview() { return $this->output('overview'); }
@@ -450,6 +467,138 @@ final class AdminAdvertisingController extends Controller
         }
         if ($errors) throw \Illuminate\Validation\ValidationException::withMessages($errors);
         return $data;
+    }
+
+    /**
+     * One explicitly confirmed Super Admin operation. All records, revisions
+     * and approval audits commit together; failed launches remove new artwork.
+     * Ordinary operators continue through independent review.
+     */
+    public function quickCampaign(Request $r)
+    {
+        $this->ability('*');
+        $data=$this->gate($r,[
+            'name'=>['required','string','max:120'],
+            'sponsor_mode'=>['required',Rule::in(['existing','new'])],
+            'sponsor_id'=>['exclude_unless:sponsor_mode,existing','required','uuid','exists:ad_sponsors,id'],
+            'display_name'=>['exclude_unless:sponsor_mode,new','required','string','min:2','max:150'],
+            'legal_name'=>['exclude_unless:sponsor_mode,new','required','string','min:2','max:180'],
+            'approved_domain'=>['exclude_unless:sponsor_mode,new','required','string','max:190'],
+            'contact'=>['exclude_unless:sponsor_mode,new','nullable','email','max:190'],
+            'creative_mode'=>['required',Rule::in(['existing','new'])],
+            'creative_id'=>['exclude_unless:creative_mode,existing','required','uuid','exists:ad_creatives,id'],
+            'title'=>['exclude_unless:creative_mode,new','required','string','min:2','max:120'],
+            'subtitle'=>['exclude_unless:creative_mode,new','required','string','max:220'],
+            'cta_url'=>['exclude_unless:creative_mode,new','required','string','max:500','url:https'],
+            'asset'=>['exclude_unless:creative_mode,new','required','file','max:'.((int)config('orbit_advertising.asset_max_bytes')/1024)],
+            'schedule_timezone'=>['required','string',Rule::in(AdvertisingCampaignTime::zones())],
+            'starts_at'=>['required','string','max:19'],
+            'ends_at'=>['required','string','max:19'],
+            'priority'=>['required','integer','min:1','max:10'],
+            'placements'=>['required','array','min:1','max:2'],
+            'placements.*'=>['required','distinct',Rule::in(config('orbit_advertising.slots',[]))],
+        ]);
+        $data=$this->normalizeCampaignSchedule($data);
+        $invalid=static function(string $field,string $message): never {
+            throw \Illuminate\Validation\ValidationException::withMessages([$field=>$message]);
+        };
+        if (AdvertisingPolicy::calendarState((object)$data,now('UTC'))==='completed')
+            $invalid('ends_at','Choose an end time in the future.');
+        if ($data['sponsor_mode']==='new' && $data['creative_mode']!=='new')
+            $invalid('creative_mode','A new sponsor needs a new creative.');
+        $asset=null;
+        $field='approved_domain';
+        try {
+            $domain=$data['sponsor_mode']==='new'?$this->checkDomain($data['approved_domain']):null;
+            if ($data['creative_mode']==='new') {
+                $field='asset';
+                $asset=$this->saveAsset($r);
+            }
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            if ($e->getStatusCode()===422) $invalid($field,$e->getMessage());
+            throw $e;
+        }
+
+        try {
+            $state=DB::transaction(function () use($data,$domain,$asset,$invalid): string {
+                $admin=$this->admin()->id;
+                $at=now('UTC');
+                $reason=$data['reason'];
+                if ($data['sponsor_mode']==='new') {
+                    $sponsorId=(string)Str::uuid7();
+                    DB::table('ad_sponsors')->insert([
+                        'id'=>$sponsorId,'display_name'=>$data['display_name'],
+                        'legal_name'=>$data['legal_name'],'approved_domain'=>$domain,
+                        'status'=>'verified','verification_status'=>'verified',
+                        'created_by'=>$admin,'verified_by'=>$admin,'verified_at'=>$at,
+                        'created_at'=>$at,'updated_at'=>$at,
+                    ]);
+                    if (!empty($data['contact'])) DB::table('ad_sponsor_contacts')->insert([
+                        'id'=>(string)Str::uuid7(),'sponsor_id'=>$sponsorId,'contact_kind'=>'email',
+                        'encrypted_contact'=>Crypt::encryptString($data['contact']),
+                        'created_at'=>$at,'updated_at'=>$at,
+                    ]);
+                    $this->audit('sponsor.created','sponsor',$sponsorId,$reason,null,'draft');
+                    $this->audit('sponsor.transition','sponsor',$sponsorId,$reason,'draft','verified');
+                } else {
+                    $sponsorId=$data['sponsor_id'];
+                }
+                $sponsor=DB::table('ad_sponsors')->where('id',$sponsorId)->lockForUpdate()->first();
+                if (!$sponsor || $sponsor->status!=='verified' || $sponsor->verification_status!=='verified'
+                    || $sponsor->archived_at!==null)
+                    $invalid('sponsor_id','Choose a currently verified sponsor.');
+
+                if ($data['creative_mode']==='new') {
+                    if (!$this->policy->destinationIsSafe($data['cta_url'],$sponsor->approved_domain))
+                        $invalid('cta_url','Use an HTTPS link on the sponsor approved domain: '.$sponsor->approved_domain);
+                    [$path,$hash,$mime,$width,$height]=$asset;
+                    $creativeId=(string)Str::uuid7();
+                    DB::table('ad_creatives')->insert([
+                        'id'=>$creativeId,'sponsor_id'=>$sponsorId,'revision'=>1,
+                        'title'=>$data['title'],'subtitle'=>$data['subtitle'],'cta_url'=>$data['cta_url'],
+                        'private_path'=>$path,'sha256'=>$hash,'mime'=>$mime,'width'=>$width,'height'=>$height,
+                        'status'=>'pending','submitted_by'=>$admin,'created_at'=>$at,'updated_at'=>$at,
+                    ]);
+                    $history=app(AdvertisingCreativeRevisionHistory::class);
+                    $history->capture($creativeId);
+                    $this->audit('creative.submitted','creative',$creativeId,$reason,null,'pending:1');
+                    DB::table('ad_creatives')->where('id',$creativeId)->update([
+                        'status'=>'approved','reviewed_by'=>$admin,'reviewed_at'=>$at,'updated_at'=>$at,
+                    ]);
+                    $history->review($creativeId,1,'approved',$admin,null);
+                    $this->audit('creative.review','creative',$creativeId,$reason,'pending:1','approved:1');
+                } else {
+                    $creativeId=$data['creative_id'];
+                }
+                $creative=DB::table('ad_creatives')->where('id',$creativeId)->lockForUpdate()->first();
+                if (!$creative || !$this->policy->approvedAssets((object)[
+                    'sponsor_id'=>$sponsorId,'creative_id'=>$creativeId,'creative_revision'=>$creative->revision,
+                ])) $invalid('creative_id','Choose an approved creative belonging to this verified sponsor.');
+                $state=AdvertisingPolicy::calendarState((object)$data,$at);
+                if ($state==='completed') $invalid('ends_at','The campaign has already ended.');
+                $id=(string)Str::uuid7();
+                DB::table('ad_campaigns')->insert([
+                    'id'=>$id,'name'=>$data['name'],'sponsor_id'=>$sponsorId,'creative_id'=>$creativeId,
+                    'creative_revision'=>$creative->revision,'revision'=>2,'status'=>$state,
+                    'starts_at'=>$data['starts_at'],'ends_at'=>$data['ends_at'],'priority'=>$data['priority'],
+                    'created_by'=>$admin,'reviewed_by'=>$admin,'reviewed_at'=>$at,
+                    'created_at'=>$at,'updated_at'=>$at,
+                ]);
+                foreach ($data['placements'] as $slot) DB::table('ad_campaign_placements')->insert([
+                    'campaign_id'=>$id,'placement_key'=>$slot,'created_at'=>$at,
+                ]);
+                $this->audit('campaign.created','campaign',$id,$reason,null,'draft:1');
+                $this->audit('campaign.approve_and_schedule','campaign',$id,$reason,'draft:1',$state.':2');
+                return $state;
+            },3);
+        } catch (\Throwable $e) {
+            if ($asset!==null) Storage::disk('local')->delete($asset[0]);
+            throw $e;
+        }
+        $blocked=array_filter($data['placements'],fn($slot)=>$this->policy->placement($slot)===null);
+        return redirect()->route('orbit.admin.advertising.campaigns',['schedule_timezone'=>$data['schedule_timezone']])
+            ->with('status','Campaign created and '.($state==='active'?'active':'scheduled to start automatically').'.'
+                .($blocked?' Delivery is blocked for: '.implode(', ',$blocked).'. Check environment approvals and placement controls.':' Delivery remains subject to eligibility and frequency limits.'));
     }
 
     public function createCampaign(Request $r)

@@ -158,6 +158,9 @@ Route::prefix('admin')->name('orbit.admin.')->group(function (): void {
         Route::post('/advertising/creatives/{creative}/review',[AdminAdvertisingController::class,'reviewCreative'])
             ->whereUuid('creative')->middleware([RequireAdminPermission::class.':advertising.review','throttle:8,1'])
             ->name('advertising.creatives.review');
+        Route::post('/advertising/campaigns/quick',[AdminAdvertisingController::class,'quickCampaign'])
+            ->middleware([RequireAdminPermission::class.':advertising.manage','throttle:8,1'])
+            ->name('advertising.campaigns.quick');
         Route::post('/advertising/campaigns',[AdminAdvertisingController::class,'createCampaign'])
             ->middleware([RequireAdminPermission::class.':advertising.manage','throttle:8,1'])
             ->name('advertising.campaigns.create');

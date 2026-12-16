@@ -717,3 +717,10 @@ footer{padding-top:34px;padding-bottom:12px;font-size:10px;line-height:1.6}
   .content .record-card > .record-action { margin:0 14px 14px; }
   .content .record-card > .record-action form { grid-template-columns:minmax(0,1fr); }
 }
+
+/* Single-page campaign creation uses the existing record and form styles. */
+.content [data-quick-campaign] [hidden] { display:none!important; }
+.content [data-quick-campaign] .record-action { min-width:0; }
+.content [data-quick-campaign] .record-action > div { margin-top:12px; }
+.content [data-quick-campaign] .record-action > label { margin-top:12px; }
+.content [data-quick-campaign] .record-action > .btn { margin-top:12px; }
