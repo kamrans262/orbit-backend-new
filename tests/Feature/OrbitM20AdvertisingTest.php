@@ -446,6 +446,130 @@ final class OrbitM20AdvertisingTest extends TestCase
         }
     }
 
+    public function test_super_admin_quick_campaign_creates_and_approves_every_record_atomically(): void
+    {
+        $admin=$this->admin(['*']);
+        $this->be($admin,'admin');
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-16 15:30:00','UTC'));
+        $this->get('/admin/advertising/campaigns?schedule_timezone=Asia%2FKarachi')
+            ->assertOk()->assertSee('Create &amp; Launch Campaign',false)
+            ->assertSee('name="sponsor_mode"',false)->assertSee('name="creative_mode"',false)
+            ->assertSee('Start (Asia/Karachi)');
+        $data=[
+            'quick_campaign'=>'1','name'=>'One page coffee campaign',
+            'sponsor_mode'=>'new','display_name'=>'One page coffee',
+            'legal_name'=>'Coffee LLC','approved_domain'=>'example.com','contact'=>'owner@example.com',
+            'creative_mode'=>'new','title'=>'Coffee artwork','subtitle'=>'Freshly brewed coffee',
+            'cta_url'=>'https://example.com/promo',
+            'asset'=>\Illuminate\Http\UploadedFile::fake()->image('coffee.png',600,200),
+            'schedule_timezone'=>'Asia/Karachi','starts_at'=>'2026-12-16T20:00',
+            'ends_at'=>'2026-12-17T20:00','priority'=>5,'placements'=>['home.promo','moments.promo'],
+            'reason'=>'Reviewed sponsor, artwork and schedule','confirm'=>'1',
+        ];
+        $this->post('/admin/advertising/campaigns/quick',$data)
+            ->assertRedirect(route('orbit.admin.advertising.campaigns',['schedule_timezone'=>'Asia/Karachi']))
+            ->assertSessionHasNoErrors();
+        $campaign=DB::table('ad_campaigns')->where('name',$data['name'])->first();
+        $this->assertNotNull($campaign);
+        $this->assertDatabaseHas('ad_campaigns',[
+            'id'=>$campaign->id,'status'=>'active','revision'=>2,'creative_revision'=>1,
+            'starts_at'=>'2026-12-16 15:00:00','ends_at'=>'2026-12-17 15:00:00',
+            'created_by'=>$admin->id,'reviewed_by'=>$admin->id,
+        ]);
+        $this->assertDatabaseHas('ad_sponsors',[
+            'id'=>$campaign->sponsor_id,'status'=>'verified','verification_status'=>'verified',
+            'created_by'=>$admin->id,'verified_by'=>$admin->id,
+        ]);
+        $this->assertDatabaseHas('ad_creatives',[
+            'id'=>$campaign->creative_id,'status'=>'approved','submitted_by'=>$admin->id,'reviewed_by'=>$admin->id,
+        ]);
+        $this->assertDatabaseHas('ad_creative_revisions',[
+            'creative_id'=>$campaign->creative_id,'revision'=>1,'status'=>'approved','reviewed_by'=>$admin->id,
+        ]);
+        $contact=DB::table('ad_sponsor_contacts')->where('sponsor_id',$campaign->sponsor_id)->first();
+        $this->assertSame('owner@example.com',\Illuminate\Support\Facades\Crypt::decryptString($contact->encrypted_contact));
+        $creative=DB::table('ad_creatives')->where('id',$campaign->creative_id)->first();
+        Storage::disk('local')->assertExists($creative->private_path);
+        foreach (['home.promo','moments.promo'] as $slot) {
+            $this->assertDatabaseHas('ad_campaign_placements',['campaign_id'=>$campaign->id,'placement_key'=>$slot]);
+            $this->assertDatabaseHas('ad_placements',['key'=>$slot,'enabled'=>false]);
+        }
+        foreach ([
+            ['sponsor.created',$campaign->sponsor_id,'draft'],
+            ['sponsor.transition',$campaign->sponsor_id,'verified'],
+            ['creative.submitted',$campaign->creative_id,'pending:1'],
+            ['creative.review',$campaign->creative_id,'approved:1'],
+            ['campaign.created',$campaign->id,'draft:1'],
+            ['campaign.approve_and_schedule',$campaign->id,'active:2'],
+        ] as [$action,$id,$state]) {
+            $this->assertDatabaseHas('ad_admin_audits',[
+                'action'=>$action,'subject_id'=>$id,'new_state'=>$state,'admin_id'=>$admin->id,'reason'=>$data['reason'],
+            ]);
+        }
+        $this->get('/admin/advertising/campaigns?schedule_timezone=Asia%2FKarachi')
+            ->assertOk()->assertSee('One page coffee — example.com')->assertSee('Coffee artwork — One page coffee');
+        // Reuse both records with a future schedule, without uploading or
+        // granting global or placement permission.
+        config(['orbit_advertising.enabled'=>false]);
+        $reuse=array_replace($data,[
+            'name'=>'Reuse approved creative','sponsor_mode'=>'existing','sponsor_id'=>$campaign->sponsor_id,
+            'creative_mode'=>'existing','creative_id'=>$campaign->creative_id,
+            'starts_at'=>'2026-12-17T20:00','ends_at'=>'2026-12-18T20:00',
+        ]);
+        unset($reuse['asset']);
+        $this->post('/admin/advertising/campaigns/quick',$reuse)->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('ad_campaigns',[
+            'name'=>$reuse['name'],'sponsor_id'=>$campaign->sponsor_id,'creative_id'=>$campaign->creative_id,'status'=>'scheduled',
+        ]);
+        $this->assertDatabaseCount('ad_sponsors',1);
+        $this->assertDatabaseCount('ad_creatives',1);
+        $this->assertDatabaseCount('ad_campaigns',2);
+        $this->assertFalse(app(\App\Modules\Advertising\Services\AdvertisingPolicy::class)->available());
+        $this->travelBack();
+    }
+
+    public function test_quick_campaign_rejects_invalid_assets_and_unauthorized_approval_without_partial_records(): void
+    {
+        $data=[
+            'quick_campaign'=>'1','name'=>'Rejected quick campaign',
+            'sponsor_mode'=>'new','display_name'=>'Invalid launch sponsor','legal_name'=>'Example LLC',
+            'approved_domain'=>'example.com','creative_mode'=>'new','title'=>'Artwork','subtitle'=>'Description',
+            'cta_url'=>'https://other.example/promo','schedule_timezone'=>'UTC',
+            'starts_at'=>now()->subHour()->toDateTimeString(),'ends_at'=>now()->addDay()->toDateTimeString(),
+            'priority'=>5,'placements'=>['moments.promo'],'reason'=>'Test rejection and cleanup','confirm'=>'1',
+        ];
+        $this->be($this->admin(['advertising.read','advertising.manage','advertising.review']),'admin');
+        $this->get('/admin/advertising/campaigns')->assertOk()->assertDontSee('Create &amp; Launch Campaign',false);
+        $this->post('/admin/advertising/campaigns/quick',$data)->assertForbidden();
+        $this->be($this->admin(['*']),'admin');
+        $this->post('/admin/advertising/campaigns/quick',$data+[
+            'asset'=>\Illuminate\Http\UploadedFile::fake()->image('wrong-domain.png',600,200),
+        ])->assertRedirect()->assertSessionHasErrors('cta_url');
+        $this->assertDatabaseCount('ad_sponsors',0);
+        $this->assertDatabaseCount('ad_creatives',0);
+        $this->assertDatabaseCount('ad_campaigns',0);
+        $this->assertDatabaseCount('ad_admin_audits',0);
+        $this->assertSame([],Storage::disk('local')->allFiles('advertising/creatives'));
+        $this->post('/admin/advertising/campaigns/quick',array_replace($data,[
+            'cta_url'=>'https://example.com/promo',
+            'asset'=>\Illuminate\Http\UploadedFile::fake()->image('too-small.png',10,10),
+        ]))->assertRedirect()->assertSessionHasErrors('asset');
+        $this->assertDatabaseCount('ad_sponsors',0);
+        $this->assertSame([],Storage::disk('local')->allFiles('advertising/creatives'));
+        [$sponsor,$creative,$campaign]=$this->creativeReady();
+        $this->post('/admin/advertising/campaigns/quick',array_replace($data,[
+            'sponsor_mode'=>'existing','sponsor_id'=>$sponsor,
+            'creative_mode'=>'existing','creative_id'=>$creative,
+            'confirm'=>'0',
+        ]))->assertRedirect()->assertSessionHasErrors('confirm');
+        DB::table('ad_sponsors')->where('id',$sponsor)->update(['status'=>'suspended']);
+        $this->post('/admin/advertising/campaigns/quick',array_replace($data,[
+            'sponsor_mode'=>'existing','sponsor_id'=>$sponsor,
+            'creative_mode'=>'existing','creative_id'=>$creative,
+        ]))->assertRedirect()->assertSessionHasErrors('sponsor_id');
+        $this->assertDatabaseCount('ad_campaigns',1);
+    }
+
     public function test_super_admin_approval_automatically_schedules_and_completes_campaign(): void
     {
         [$sponsor,$creative,$campaign]=$this->creativeReady();
