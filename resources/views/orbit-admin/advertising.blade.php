@@ -203,13 +203,13 @@
 </section>
   @endif
 <section class="panel">
-  <div class="panel-head"><div><h2>Campaign management</h2><p>Super Admins may approve campaigns directly from Draft, then activate or schedule them. Other administrators must submit drafts for independent review. Active status never bypasses the verified sponsor, approved creative, schedule, domain or placement gates.</p></div></div>
+  <div class="panel-head"><div><h2>Campaign management</h2><p>Super Admins approve once: future campaigns are scheduled automatically, current campaigns become active, and delivery stops at the end date. Other administrators must submit drafts for independent review. Active status never bypasses the verified sponsor, approved creative, schedule, domain or placement gates.</p></div></div>
   @include('orbit-admin.partials.advertising-filters', ['area'=>$area])
 
   <div class="record-list">
     @forelse($campaigns as $campaign)
     <article class="record-card">
-      <header class="record-header"><div><h3>{{ $campaign->name }}</h3><code class="record-id">{{ $campaign->id }}</code></div><span class="pill {{ in_array($campaign->status,['verified','approved','active'],true)?'success':(in_array($campaign->status,['rejected','suspended'],true)?'danger':($campaign->status==='pending'?'pending':'neutral')) }}">{{ ucfirst($campaign->status) }}</span></header>
+      <header class="record-header"><div><h3>{{ $campaign->name }}</h3><code class="record-id">{{ $campaign->id }}</code></div><span class="pill {{ in_array($campaign->status,['verified','approved','active'],true)?'success':(in_array($campaign->status,['rejected','suspended'],true)?'danger':(in_array($campaign->status,['pending','scheduled'],true)?'pending':'neutral')) }}">{{ ucfirst($campaign->status) }}</span></header>
       <div class="record-body">
         <dl class="record-meta">
           <div><dt>Sponsor</dt><dd>{{ $campaign->sponsor_name }}</dd></div>
@@ -228,13 +228,13 @@
         @endphp
         @if($allowed)
         <div class="record-action"><h4>Campaign status</h4>
-        @if($campaign->status==='draft' && $canSelfApprove)
-          <p class="record-note">As Super Admin, you can approve this draft directly. Activation is a separate confirmed action.</p>
+        @if(in_array($campaign->status,['draft','pending'],true) && $canSelfApprove)
+          <p class="record-note">As Super Admin, approve this draft once. Its start and end dates control automatic scheduling, activation and completion.</p>
         @endif
         <form method="post" action="{{ route('orbit.admin.advertising.campaigns.transition',['campaign'=>$campaign->id]) }}">@csrf
           <input type="hidden" name="revision" value="{{ $campaign->revision }}">
           <label>Next state<select name="status">
-            @foreach($allowed as $next)<option value="{{ $next }}">{{ ucfirst($next) }}</option>@endforeach
+            @foreach($allowed as $next)<option value="{{ $next }}">{{ $next==='approved' && $canSelfApprove?'Approve':($campaign->status==='paused' && $next==='active'?'Resume':ucfirst($next)) }}</option>@endforeach
           </select></label>
           <label>Reason<input name="reason" minlength="10" maxlength="500" required></label>
           <label><input type="checkbox" name="confirm" value="1" required> Confirm change</label>
@@ -320,7 +320,7 @@
 
   <div class="table-scroll"><table><thead><tr><th>WHEN</th><th>ACTOR</th><th>ACTION</th><th>SUBJECT</th><th>OLD</th><th>NEW</th><th>REASON</th></tr></thead>
     <tbody>@forelse($audits as $audit)
-      <tr><td>{{ $audit->created_at }}</td><td><code>{{ substr($audit->admin_id,0,8) }}…</code></td>
+      <tr><td>{{ $audit->created_at }}</td><td>@if($audit->action==='campaign.calendar') System (authorized by <code>{{ substr($audit->admin_id,0,8) }}…</code>) @else <code>{{ substr($audit->admin_id,0,8) }}…</code> @endif</td>
         <td>{{ $audit->action }}</td><td>{{ $audit->subject_type }} / {{ $audit->subject_id }}</td>
         <td>{{ $audit->old_state??'—' }}</td><td>{{ $audit->new_state??'—' }}</td>
         <td>{{ $audit->reason }}</td></tr>

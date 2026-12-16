@@ -246,3 +246,11 @@ Artisan::command('orbit:realtime:prune', function () {
     app(\App\Modules\Realtime\Services\RealtimeSessions::class)->pruneEphemeral();
 });
 Schedule::command('orbit:realtime:prune')->everyMinute()->withoutOverlapping();
+
+
+// M20: calendar reconciliation only; never enables global delivery or placements.
+Artisan::command('orbit:advertising:campaigns', function () {
+    $count=app(\App\Modules\Advertising\Services\AdvertisingCampaignLifecycle::class)->run();
+    $this->info('Advertising campaign calendar transitions: '.$count);
+})->purpose('Activate due scheduled campaigns and complete expired campaigns');
+Schedule::command('orbit:advertising:campaigns')->everyMinute()->withoutOverlapping();

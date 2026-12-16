@@ -515,7 +515,7 @@ final class AdminAdvertisingController extends Controller
         $to=$data['status'];
         $this->ability(in_array($to,['approved','rejected'],true)
             ?'advertising.review':'advertising.manage');
-        DB::transaction(function () use($campaign,$data,$to):void {
+        $savedState=DB::transaction(function () use($campaign,$data,$to):string {
             $row=DB::table('ad_campaigns')->where('id',$campaign)->lockForUpdate()->first();
             abort_unless($row && (int)$row->revision===(int)$data['revision'],
                 409,'Stale campaign revision.');
@@ -527,25 +527,39 @@ final class AdminAdvertisingController extends Controller
                 $row->created_by!==$this->admin()->id || $canSelfApprove,403,
                 'Only a Super Admin may approve their own campaign.');
             if (in_array($to,['pending','approved','scheduled','active'],true)) {
-                $creative=DB::table('ad_creatives')->where('id',$row->creative_id)->first();
-                $sponsor=DB::table('ad_sponsors')->where('id',$row->sponsor_id)->first();
-                abort_unless($creative && $sponsor
-                    && $creative->status==='approved'
-                    && (int)$creative->revision===(int)$row->creative_revision
-                    && $sponsor->status==='verified'
-                    && $this->policy->destinationIsSafe($creative->cta_url,$sponsor->approved_domain),
-                    409,'Sponsor and creative verification required.');
+                abort_unless($this->policy->approvedAssets($row),409,
+                    'Sponsor and creative verification required.');
+            }
+            $at=now('UTC');
+            $autoApprove=$to==='approved' && $canSelfApprove;
+            // Super Admin approval authorizes the existing date window in one action.
+            // The normal reviewer/manager separation remains unchanged for other roles.
+            $next=$autoApprove ? AdvertisingPolicy::calendarState($row,$at) : $to;
+            if ($autoApprove || in_array($to,['scheduled','active'],true)) {
+                if (AdvertisingPolicy::calendarState($row,$at)==='completed') {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'status'=>'The campaign has ended. Edit its schedule before approving or resuming it.',
+                    ]);
+                }
+            }
+            // A resumed Super Admin campaign also respects its original start date.
+            if ($canSelfApprove && in_array($to,['scheduled','active'],true)) {
+                $next=AdvertisingPolicy::calendarState($row,$at);
             }
             DB::table('ad_campaigns')->where('id',$campaign)->update([
-                'status'=>$to,'revision'=>$row->revision+1,
+                'status'=>$next,'revision'=>$row->revision+1,
                 'reviewed_by'=>$to==='approved'?$this->admin()->id:$row->reviewed_by,
-                'reviewed_at'=>$to==='approved'?now('UTC'):$row->reviewed_at,
-                'updated_at'=>now('UTC'),
+                'reviewed_at'=>$to==='approved'?$at:$row->reviewed_at,
+                'updated_at'=>$at,
             ]);
-            $this->audit('campaign.transition','campaign',$campaign,$data['reason'],
-                $row->status.':'.$row->revision,$to.':'.($row->revision+1));
+            $this->audit($autoApprove?'campaign.approve_and_schedule':'campaign.transition',
+                'campaign',$campaign,$data['reason'],
+                $row->status.':'.$row->revision,$next.':'.($row->revision+1));
+            return $next;
         },3);
-        return back()->with('status','Campaign transition saved and audited.');
+        return back()->with('status',$to==='approved' && in_array($savedState,['active','scheduled'],true)
+            ? 'Campaign approved and '.($savedState==='active'?'active within its date window':'scheduled to start automatically').'. Delivery policy and placement controls still apply.'
+            : 'Campaign transition saved and audited.');
     }
 
     public function placementControl(Request $r,string $placement)

@@ -412,8 +412,8 @@ final class OrbitM20AdvertisingTest extends TestCase
         $transition='/admin/advertising/campaigns/'.$campaign->id.'/transition';
         $this->post($transition,['revision'=>1,'status'=>'active']+$confirm)->assertStatus(409);
         $campaignPage=$this->get('/admin/advertising/campaigns')->assertOk()
-            ->assertSee('<option value="approved">Approved</option>',false)
-            ->assertSee('As Super Admin, you can approve this draft directly.');
+            ->assertSee('<option value="approved">Approve</option>',false)
+            ->assertSee('As Super Admin, approve this draft once.');
         $this->post($transition,['revision'=>2,'status'=>'approved']+$confirm)->assertStatus(409);
         // Direct approval still requires a verified sponsor and the approved creative revision.
         DB::table('ad_sponsors')->where('id',$sponsor->id)->update(['status'=>'suspended']);
@@ -429,24 +429,78 @@ final class OrbitM20AdvertisingTest extends TestCase
         }
         $this->post($transition,['revision'=>1,'status'=>'approved']+$confirm)->assertRedirect();
         $this->assertDatabaseHas('ad_campaigns',[
-            'id'=>$campaign->id,'status'=>'approved','created_by'=>$admin->id,'reviewed_by'=>$admin->id,
+            'id'=>$campaign->id,'status'=>'active','revision'=>2,'created_by'=>$admin->id,'reviewed_by'=>$admin->id,
         ]);
-        $this->get('/admin/advertising/campaigns')->assertOk()->assertSee('<option value="active">Active</option>',false);
-        $this->post($transition,['revision'=>2,'status'=>'active']+$confirm)->assertRedirect();
-        $this->assertDatabaseHas('ad_campaigns',['id'=>$campaign->id,'status'=>'active','revision'=>3]);
+        $this->get('/admin/advertising/campaigns')->assertOk()->assertSee('<option value="paused">Paused</option>',false);
         // The role exception does not enable placements or bypass delivery policy.
         $this->assertDatabaseHas('ad_placements',['key'=>'home.promo','enabled'=>false]);
         foreach ([
             ['sponsor.transition','sponsor',$sponsor->id,'verified'],
             ['creative.review','creative',$creative->id,'approved:1'],
-            ['campaign.transition','campaign',$campaign->id,'approved:2'],
-            ['campaign.transition','campaign',$campaign->id,'active:3'],
+            ['campaign.approve_and_schedule','campaign',$campaign->id,'active:2'],
         ] as [$action,$type,$id,$state]) {
             $this->assertDatabaseHas('ad_admin_audits',[
                 'admin_id'=>$admin->id,'action'=>$action,'subject_type'=>$type,
                 'subject_id'=>$id,'new_state'=>$state,'reason'=>$confirm['reason'],
             ]);
         }
+    }
+
+    public function test_super_admin_approval_automatically_schedules_and_completes_campaign(): void
+    {
+        [$sponsor,$creative,$campaign]=$this->creativeReady();
+        $admin=$this->admin(['*'],'Super Admin');
+        $this->be($admin,'admin');
+        $start=now('UTC')->addHour()->startOfSecond();
+        $end=$start->copy()->addHour();
+        DB::table('ad_campaigns')->where('id',$campaign)->update([
+            'status'=>'draft','revision'=>1,'starts_at'=>$start,'ends_at'=>$end,'created_by'=>$admin->id,
+        ]);
+        $confirm=['reason'=>'Approve future advertising campaign','confirm'=>'1'];
+        $transition='/admin/advertising/campaigns/'.$campaign.'/transition';
+        $this->post($transition,['revision'=>1,'status'=>'approved']+$confirm)->assertRedirect();
+        $this->assertDatabaseHas('ad_campaigns',[
+            'id'=>$campaign,'status'=>'scheduled','revision'=>2,'reviewed_by'=>$admin->id,
+        ]);
+        $this->assertDatabaseHas('ad_admin_audits',[
+            'subject_id'=>$campaign,'admin_id'=>$admin->id,'action'=>'campaign.approve_and_schedule',
+            'old_state'=>'draft:1','new_state'=>'scheduled:2',
+        ]);
+        $this->artisan('orbit:advertising:campaigns')->assertExitCode(0);
+        $this->assertDatabaseHas('ad_campaigns',['id'=>$campaign,'status'=>'scheduled','revision'=>2]);
+        [$viewer,$device,$token]=$this->member();
+        $decision=fn()=> $this->withToken($token)->postJson('/api/v1/ads/decisions',[
+            'placement'=>'home.promo','request_id'=>(string)Str::uuid(),
+        ])->assertOk()->json('data');
+        $this->assertNull($decision());
+        $this->travelTo($start);
+        // Delivery is date-scoped even before the minute scheduler updates the status.
+        $this->assertNotNull($decision());
+        $this->artisan('orbit:advertising:campaigns')->assertExitCode(0);
+        $this->assertDatabaseHas('ad_campaigns',['id'=>$campaign,'status'=>'active','revision'=>3]);
+        $this->assertDatabaseHas('ad_admin_audits',[
+            'subject_id'=>$campaign,'admin_id'=>$admin->id,'action'=>'campaign.calendar','new_state'=>'active:3',
+        ]);
+        $this->post($transition,['revision'=>3,'status'=>'paused']+$confirm)->assertRedirect();
+        $this->artisan('orbit:advertising:campaigns')->assertExitCode(0);
+        $this->assertDatabaseHas('ad_campaigns',['id'=>$campaign,'status'=>'paused','revision'=>4]);
+        $this->assertNull($decision());
+        $this->post($transition,['revision'=>4,'status'=>'active']+$confirm)->assertRedirect();
+        $this->assertDatabaseHas('ad_campaigns',['id'=>$campaign,'status'=>'active','revision'=>5]);
+        $this->travelTo($end);
+        $this->assertNull($decision());
+        $this->artisan('orbit:advertising:campaigns')->assertExitCode(0);
+        $this->artisan('orbit:advertising:campaigns')->assertExitCode(0);
+        $this->assertDatabaseHas('ad_campaigns',['id'=>$campaign,'status'=>'completed','revision'=>6]);
+        $this->assertDatabaseHas('ad_admin_audits',[
+            'subject_id'=>$campaign,'admin_id'=>$admin->id,'action'=>'campaign.calendar','new_state'=>'completed:6',
+        ]);
+        $this->assertSame(2,DB::table('ad_admin_audits')->where('subject_id',$campaign)->where('action','campaign.calendar')->count());
+        // Expired drafts must be edited before approval; they are never published.
+        DB::table('ad_campaigns')->where('id',$campaign)->update(['status'=>'draft','revision'=>7,'reviewed_by'=>null,'reviewed_at'=>null]);
+        $this->postJson($transition,['revision'=>7,'status'=>'approved']+$confirm)->assertUnprocessable()->assertJsonValidationErrors('status');
+        $this->assertDatabaseHas('ad_campaigns',['id'=>$campaign,'status'=>'draft','revision'=>7]);
+        $this->travelBack();
     }
 
     public function test_uploaded_creative_must_be_reviewed_by_independent_operator_and_revised_again(): void

@@ -42,6 +42,14 @@ final class AdvertisingPolicy
         };
     }
 
+    // Campaign status is calendar state, not a promise of ad delivery.
+    public static function calendarState(object $campaign, \Carbon\CarbonInterface $at): string
+    {
+        if ($at->gte(\Illuminate\Support\Carbon::parse($campaign->ends_at,'UTC'))) return 'completed';
+        return $at->lt(\Illuminate\Support\Carbon::parse($campaign->starts_at,'UTC'))
+            ? 'scheduled' : 'active';
+    }
+
     public function policyApproved(): bool
     {
         return config('orbit_advertising.retention_approved') === true
@@ -101,6 +109,12 @@ final class AdvertisingPolicy
     {
         if (!in_array($campaign->status,['active','scheduled'],true)
             || now()->lt($campaign->starts_at) || now()->gte($campaign->ends_at)) return null;
+        return $this->approvedAssets($campaign);
+    }
+
+    // Shared sponsor, creative revision and destination gate for approval and delivery.
+    public function approvedAssets(object $campaign): ?array
+    {
         $sponsor=DB::table('ad_sponsors')->where('id',$campaign->sponsor_id)->first();
         $creative=DB::table('ad_creatives')->where('id',$campaign->creative_id)->first();
         if (!$sponsor || !$creative
