@@ -60,6 +60,44 @@ final class LocationService
         ];
     }
 
+    /** One explicitly confirmed, approximate position for this chat only.
+     * Never write to the account-wide latest GPS sample or start tracking. */
+    public function createChatSnapshot(string $owner,string $device,array $data):array
+    {
+        $this->ready($owner);$peer=$data['peer_id'];
+        abort_unless($this->policy->mayShareInChat($owner,$peer),403,'Direct location sharing is not allowed.');
+        $seen=Carbon::parse($data['observed_at'])->utc();
+        $now=now()->utc();
+        abort_unless($seen->gte($now->copy()->subSeconds((int)config('orbit_location.sample_max_age_seconds',90)))
+            &&$seen->lte($now->copy()->addSeconds((int)config('orbit_location.future_skew_seconds',15))),
+            422,'Invalid sample timestamp.');
+        abort_if($data['accuracy_m']>(float)config('orbit_location.max_accuracy_m',500),422,'Unreliable location accuracy.');
+        return DB::transaction(function()use($owner,$peer,$device,$data,$seen,$now){
+            $ids=[$owner,$peer];sort($ids,SORT_STRING);
+            DB::table('orbit_users')->whereIn('id',$ids)->orderBy('id')->lockForUpdate()->get();
+            abort_unless($this->policy->mayShareInChat($owner,$peer),403,'Direct location sharing is not allowed.');
+            abort_unless(DB::table('devices')->where('id',$device)->where('user_id',$owner)
+                ->where('trust_state','trusted')->whereNull('revoked_at')->exists(),403);
+            $active=DB::table('location_shares')->where('owner_id',$owner)->where('status','active')
+                ->whereNull('revoked_at')->where(fn($q)=>$q->whereNull('expires_at')->orWhere('expires_at','>',now()));
+            abort_if($active->count()>=(int)config('orbit_location.max_shares_per_user',60),422,'Too many location shares.');
+            $id=(string)Str::uuid7();
+            DB::table('location_shares')->insert([
+                'id'=>$id,'owner_id'=>$owner,'audience_type'=>'person','audience_id'=>$peer,
+                'precision'=>'approximate','duration'=>'chat_snapshot','status'=>'active',
+                'starts_at'=>$now,'expires_at'=>$now->copy()->addHour(),'revision'=>1,
+                'chat_snapshot_encrypted'=>Crypt::encryptString(json_encode([
+                    'device_id'=>$device,'latitude'=>max(-90,min(90,$this->coarse((float)$data['latitude']))),
+                    'longitude'=>max(-180,min(180,$this->coarse((float)$data['longitude']))),
+                    'observed_at'=>$seen->toIso8601String(),
+                ],JSON_THROW_ON_ERROR)),
+                'created_at'=>$now,'updated_at'=>$now,
+            ]);
+            $this->audit($owner,'person','approximate','activated');
+            return $this->publicShare(DB::table('location_shares')->where('id',$id)->first());
+        },3);
+    }
+
     /** A share is never created until caller explicitly reviews and accepts it. */
     public function create(string $owner,array $data): array
     {
@@ -92,7 +130,7 @@ final class LocationService
             DB::table('orbit_users')->where('id',$owner)->lockForUpdate()->first();
             abort_unless($this->policy->mayCreate($owner,$type,$target),403,'Location sharing not allowed.');
             $active=DB::table('location_shares')->where('owner_id',$owner)->where('status','active')->get();
-            $matches=$active->filter(fn ($r)=>$r->audience_type===$type && $r->audience_id===$target);
+            $matches=$active->filter(fn ($r)=>$r->duration!=='chat_snapshot' && $r->audience_type===$type && $r->audience_id===$target);
             $newTarget=$matches->isEmpty();
             if ($newTarget && $active->count()>=(int)config('orbit_location.max_shares_per_user',60)) {
                 abort(422,'Too many location shares.');
@@ -179,7 +217,7 @@ final class LocationService
                 DB::table('location_shares')->where('id',$row->id)->update([
                     'status'=>'revoked','revoked_at'=>now(),'geo_anchor_encrypted'=>null,
                 'geo_exit_streak'=>0,'revision'=>DB::raw('revision + 1'),
-                    'updated_at'=>now(),
+                    'chat_snapshot_encrypted'=>null,'updated_at'=>now(),
                 ]);
                 app(LocationAvatarGrantService::class)->revokeFor($row);
                 if ($row->audience_type==='circle') {
@@ -417,12 +455,34 @@ final class LocationService
      * Chat card uses only the sender's current approximate projection for the
      * actual conversation. No global map, coordinates in chat history, or new grant.
      */
-    public function chatPreview(string $viewer,string $sender,?string $circle,?string $peer): array
+    public function chatPreview(string $viewer,string $sender,?string $circle,?string $peer,?string $snapshotId=null): array
     {
         $this->ready($viewer);
         $empty=fn()=>['markers'=>[],'server_time'=>now()->toIso8601String(),
             'realtime_available'=>false,'live_claimed'=>false];
-        $query=DB::table('location_shares')->where('owner_id',$sender)
+        if($snapshotId!==null){
+            if($circle!==null||$peer===null||$peer===$viewer||!in_array($sender,[$viewer,$peer],true))return $empty();
+            $recipient=$sender===$viewer?$peer:$viewer;
+            $share=DB::table('location_shares')->where('id',$snapshotId)->where('owner_id',$sender)
+                ->where('audience_type','person')->where('audience_id',$recipient)
+                ->where('duration','chat_snapshot')->first();
+            if(!$share||!$this->policy->active($share)||!$this->policy->mayShareInChat($sender,$recipient)
+                ||!$share->chat_snapshot_encrypted)return $empty();
+            try{
+                $point=json_decode(Crypt::decryptString($share->chat_snapshot_encrypted),true,512,JSON_THROW_ON_ERROR);
+                if(!DB::table('devices')->where('id',$point['device_id'])->where('user_id',$sender)
+                    ->where('trust_state','trusted')->whereNull('revoked_at')->exists())return $empty();
+                $seen=Carbon::parse($point['observed_at']);
+                $remaining=(int)now()->diffInSeconds(Carbon::parse($share->expires_at),false);
+                if($remaining<1)return $empty();
+                return ['markers'=>[['user_id'=>$sender,'latitude'=>$point['latitude'],'longitude'=>$point['longitude'],
+                    'precision'=>'approximate','observed_at'=>$seen->toIso8601String(),
+                    'age_seconds'=>(int)max(0,-now()->diffInSeconds($seen,false)),'state'=>'snapshot']],
+                    'preview_ttl_seconds'=>min(20,$remaining),'server_time'=>now()->toIso8601String(),
+                    'realtime_available'=>false,'live_claimed'=>false];
+            }catch(\Throwable){return $empty();}
+        }
+        $query=DB::table('location_shares')->where('owner_id',$sender)->where('duration','!=','chat_snapshot')
             ->where('status','active')->whereNull('revoked_at')
             ->where(fn($q)=>$q->whereNull('expires_at')->orWhere('expires_at','>',now()));
         if($circle!==null){
@@ -657,7 +717,7 @@ final class LocationService
             ->whereNotNull('expires_at')->where('expires_at','<=',now())->get();
         foreach ($old as $share) {
             DB::table('location_shares')->where('id',$share->id)->where('status','active')->update([
-                'status'=>'expired','geo_anchor_encrypted'=>null,
+                'status'=>'expired','geo_anchor_encrypted'=>null,'chat_snapshot_encrypted'=>null,
                 'revision'=>DB::raw('revision + 1'),'updated_at'=>now(),
             ]);
             app(LocationAvatarGrantService::class)->revokeFor($share);

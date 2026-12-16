@@ -297,6 +297,7 @@ Route::prefix('v1')->group(function (): void {
         Route::post('/people/nearby',[LocationController::class,'nearby'])->middleware('throttle:orbit-route-4');
         Route::get('/me/location/shares',[LocationController::class,'shares'])->middleware('throttle:orbit-route-30');
         Route::post('/me/location/shares',[LocationController::class,'createShare'])->middleware('throttle:orbit-route-10');
+        Route::post('/me/location/chat-snapshot',[LocationController::class,'createChatSnapshot'])->middleware('throttle:orbit-route-10');
         Route::delete('/me/location/shares',[LocationController::class,'stopAll'])->middleware('throttle:orbit-route-15');
         Route::post('/me/location/shares/{share}/avatar-grant',[LocationController::class,'attachAvatar'])
             ->whereUuid('share')->middleware('throttle:orbit-route-10');

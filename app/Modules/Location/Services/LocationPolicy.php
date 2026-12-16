@@ -76,6 +76,18 @@ final class LocationPolicy
             && $this->social->isFriend($owner,$target);
     }
 
+    /** Explicit one-recipient chat consent is separate from automatic GPS. */
+    public function mayShareInChat(string $owner,string $peer):bool
+    {
+        return $this->enabled() && $this->privacy($owner)['sharing']
+            && $owner!==$peer
+            && OrbitUser::query()->whereKey($owner)->where('status','active')->whereNull('deletion_requested_at')->exists()
+            && OrbitUser::query()->whereKey($peer)->where('status','active')->whereNull('deletion_requested_at')->exists()
+            && !$this->social->isBlockedEitherWay($owner,$peer)
+            && $this->social->isFriend($owner,$peer)
+            && app(\App\Modules\Messaging\Services\MessagingAccessPolicy::class)->canDirect($owner,$peer);
+    }
+
     public function active(object $share): bool
     {
         return $share->status==='active' && $share->revoked_at===null
@@ -85,7 +97,7 @@ final class LocationPolicy
     public function visibleTo(object $share,string $viewer): bool
     {
         $owner=(string)$share->owner_id;
-        if (!$this->active($share) || $owner===$viewer
+        if ($share->duration==='chat_snapshot' || !$this->active($share) || $owner===$viewer
             || !$this->globalAllows($owner,(string)$share->audience_type)
             || !OrbitUser::query()->whereKey($viewer)->where('status','active')
                 ->whereNull('deletion_requested_at')->exists()
@@ -132,6 +144,7 @@ final class LocationPolicy
             ->where(fn ($q)=>$q->whereNull('expires_at')->orWhere('expires_at','>',now()))
             ->limit((int) config('orbit_location.max_shares_per_user',60)+1)->get();
         foreach ($shares as $share) {
+            if ($share->duration==='chat_snapshot') continue;
             if (!$this->mayCreate($owner,$share->audience_type,$share->audience_id)) continue;
             if ($share->audience_type==='circle') {
                 $grant=DB::table('circle_permissions')

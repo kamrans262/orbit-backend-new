@@ -63,6 +63,19 @@ final class LocationController extends Controller
         return $this->result($value,201);
     }
 
+    public function createChatSnapshot(Request $r,LocationService $location):JsonResponse
+    {
+        [$user,$device]=$this->who($r);
+        $d=$r->validate([
+            'peer_id'=>['required','uuid'],'reviewed'=>['required','accepted'],
+            'latitude'=>['required','numeric','between:-90,90'],
+            'longitude'=>['required','numeric','between:-180,180'],
+            'accuracy_m'=>['required','numeric','between:0,10000'],
+            'observed_at'=>['required','date'],
+        ]);
+        return $this->result($location->createChatSnapshot($user,$device,$d),201);
+    }
+
     /** Link separately reviewed M6 avatar consent to an existing person share. */
     public function attachAvatar(Request $r,
         \App\Modules\Location\Services\LocationAvatarGrantService $avatars,
@@ -133,10 +146,11 @@ final class LocationController extends Controller
         [$user,$device]=$this->who($r);
         $d=$r->validate(['circle_id'=>['sometimes','nullable','uuid'],
             'chat_sender_id'=>['sometimes','required','uuid'],
-            'chat_peer_id'=>['sometimes','nullable','uuid']]);
+            'chat_peer_id'=>['sometimes','nullable','uuid'],
+            'chat_share_id'=>['sometimes','required_with:chat_sender_id','uuid']]);
         if(isset($d['chat_sender_id'])){
             return $this->result($location->chatPreview($user,$d['chat_sender_id'],
-                $d['circle_id']??null,$d['chat_peer_id']??null));
+                $d['circle_id']??null,$d['chat_peer_id']??null,$d['chat_share_id']??null));
         }
         return $this->result($location->map($user,$d['circle_id']??null,$device));
     }
