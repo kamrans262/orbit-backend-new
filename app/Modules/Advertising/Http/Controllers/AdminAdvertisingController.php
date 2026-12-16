@@ -49,6 +49,7 @@ final class AdminAdvertisingController extends Controller
     private function output(string $area)
     {
         $ready=$this->policy->installed();
+        $canSelfApprove=$this->admin()->canPerform('*');
         $counts=['sponsors'=>0,'verified'=>0,'creatives'=>0,
             'awaiting_review'=>0,'campaigns'=>0,'active'=>0,'impressions'=>0,'clicks'=>0];
         $sponsors=collect(); $creatives=collect(); $campaigns=collect();
@@ -138,7 +139,7 @@ final class AdminAdvertisingController extends Controller
         }
         return response()->view('orbit-admin.advertising',
             compact('area','ready','counts','sponsors','creatives','campaigns',
-                'slots','daily','audits','campaignPlacements','sponsorChoices','creativeChoices'))->header('Cache-Control','private, no-store');
+                'slots','daily','audits','campaignPlacements','sponsorChoices','creativeChoices','canSelfApprove'))->header('Cache-Control','private, no-store');
     }
 
     public function overview() { return $this->output('overview'); }

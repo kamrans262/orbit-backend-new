@@ -335,6 +335,20 @@ final class OrbitM20AdvertisingTest extends TestCase
             ->assertDontSee('recipient_user_id');
     }
 
+    public function test_advertising_pages_render_for_super_admin_and_read_only_roles(): void
+    {
+        // Exercise the actual Blade compiler and render the shared template,
+        // including its raw PHP block, even before any records exist.
+        foreach ([['*'],['advertising.read']] as $permissions) {
+            $this->be($this->admin($permissions),'admin');
+            foreach (['sponsors'=>'Sponsor directory','creatives'=>'Creative review queue',
+                'campaigns'=>'Campaign management','placements'=>'Placement allowlist'] as $area=>$heading) {
+                $this->get('/admin/advertising/'.$area)->assertOk()
+                    ->assertSee($heading)->assertViewHas('canSelfApprove',$permissions===['*']);
+            }
+        }
+    }
+
     public function test_super_admin_can_verify_and_approve_own_advertising_records_with_audit(): void
     {
         $admin=$this->admin(['*'],'Super Admin');

@@ -2,7 +2,6 @@
 @section('title','Advertisements & Sponsorships')
 @section('crumb') ADVERTISEMENTS / {{ strtoupper($area) }} @endsection
 @section('content')
-@php($canSelfApprove = auth()->guard('admin')->user()?->canPerform('*') ?? false)
 <div class="page-heading">
   <div>
     <p class="eyebrow">SPONSORSHIP / AD OPERATIONS</p>
@@ -131,7 +130,12 @@
           @if($creative->status==='pending' && ($creative->submitted_by!==auth()->guard('admin')->id() || $canSelfApprove) && auth()->guard('admin')->user()?->canPerform('advertising.review'))
           <form method="post" action="{{ route('orbit.admin.advertising.creatives.review',['creative'=>$creative->id]) }}">@csrf
             <input type="hidden" name="revision" value="{{ $creative->revision }}">
-            <label>Decision<select name="action"><option value="approved">Approve</option>@if($creative->submitted_by!==auth()->guard('admin')->id())<option value="rejected">Reject</option>@endif</select></label>
+            <label>Decision<select name="action">
+               <option value="approved">Approve</option>
+               @if($creative->submitted_by!==auth()->guard('admin')->id())
+                 <option value="rejected">Reject</option>
+               @endif
+             </select></label>
             <label>Review reason<input name="reason" required minlength="10" maxlength="500"></label>
             <label><input type="checkbox" name="confirm" value="1" required> Confirm</label>
             <button class="btn secondary" type="submit">Save Review</button>
