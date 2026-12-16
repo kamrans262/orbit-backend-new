@@ -48,10 +48,10 @@ final class OrbitM20AdvertisingTest extends TestCase
         return [$user,$device,$token];
     }
 
-    private function admin(array $permissions): AdminUser
+    private function admin(array $permissions, ?string $roleName=null): AdminUser
     {
         $role=AdminRole::create([
-            'name'=>'M20 role '.Str::uuid(),'permissions'=>$permissions,
+            'name'=>$roleName??('M20 role '.Str::uuid()),'permissions'=>$permissions,
         ]);
         $admin=AdminUser::create([
             'name'=>'Advertising operator',
@@ -335,10 +335,80 @@ final class OrbitM20AdvertisingTest extends TestCase
             ->assertDontSee('recipient_user_id');
     }
 
+    public function test_super_admin_can_verify_and_approve_own_advertising_records_with_audit(): void
+    {
+        $admin=$this->admin(['*'],'Super Admin');
+        $this->be($admin,'admin');
+        $confirm=['reason'=>'Super Admin verified advertising record','confirm'=>'1'];
+
+        $this->post('/admin/advertising/sponsors',[
+            'display_name'=>'Self approval sponsor','legal_name'=>'Example LLC',
+            'approved_domain'=>'example.com',
+        ]+$confirm)->assertRedirect();
+        $sponsor=DB::table('ad_sponsors')->where('display_name','Self approval sponsor')->first();
+        $this->get('/admin/advertising/sponsors')->assertOk()->assertSee('Verify (Super Admin)');
+        $this->post('/admin/advertising/sponsors/'.$sponsor->id.'/status',[
+            'status'=>'verified',
+        ]+$confirm)->assertRedirect();
+        $this->assertDatabaseHas('ad_sponsors',[
+            'id'=>$sponsor->id,'status'=>'verified','verification_status'=>'verified',
+            'created_by'=>$admin->id,'verified_by'=>$admin->id,
+        ]);
+
+        $this->post('/admin/advertising/creatives',[
+            'sponsor_id'=>$sponsor->id,'title'=>'Self approval artwork',
+            'subtitle'=>'Example approved artwork','cta_url'=>'https://example.com/product',
+            'asset'=>\Illuminate\Http\UploadedFile::fake()->image('creative.png',600,200),
+        ]+$confirm)->assertRedirect();
+        $creative=DB::table('ad_creatives')->where('title','Self approval artwork')->first();
+        $review='/admin/advertising/creatives/'.$creative->id.'/review';
+        $this->get('/admin/advertising/creatives')->assertOk()
+            ->assertSee(route('orbit.admin.advertising.creatives.review',['creative'=>$creative->id]),false);
+        $this->post($review,['revision'=>2,'action'=>'approved']+$confirm)->assertStatus(409);
+        $this->post($review,['revision'=>1,'action'=>'rejected']+$confirm)->assertForbidden();
+        $this->post($review,['revision'=>1,'action'=>'approved']+$confirm)->assertRedirect();
+        $this->assertDatabaseHas('ad_creatives',[
+            'id'=>$creative->id,'status'=>'approved','submitted_by'=>$admin->id,'reviewed_by'=>$admin->id,
+        ]);
+        $this->assertDatabaseHas('ad_creative_revisions',[
+            'creative_id'=>$creative->id,'revision'=>1,'status'=>'approved','reviewed_by'=>$admin->id,
+        ]);
+
+        $this->post('/admin/advertising/campaigns',[
+            'name'=>'Self approval campaign','sponsor_id'=>$sponsor->id,'creative_id'=>$creative->id,
+            'starts_at'=>now()->subHour()->toDateTimeString(),'ends_at'=>now()->addDay()->toDateTimeString(),
+            'priority'=>5,'placements'=>['home.promo'],
+        ]+$confirm)->assertRedirect();
+        $campaign=DB::table('ad_campaigns')->where('name','Self approval campaign')->first();
+        $transition='/admin/advertising/campaigns/'.$campaign->id.'/transition';
+        $this->post($transition,['revision'=>1,'status'=>'active']+$confirm)->assertStatus(409);
+        $this->post($transition,['revision'=>1,'status'=>'pending']+$confirm)->assertRedirect();
+        $this->get('/admin/advertising/campaigns')->assertOk()->assertSee('<option value="approved">Approved</option>',false);
+        $this->post($transition,['revision'=>2,'status'=>'approved']+$confirm)->assertRedirect();
+        $this->assertDatabaseHas('ad_campaigns',[
+            'id'=>$campaign->id,'status'=>'approved','created_by'=>$admin->id,'reviewed_by'=>$admin->id,
+        ]);
+        $this->post($transition,['revision'=>3,'status'=>'active']+$confirm)->assertRedirect();
+        $this->assertDatabaseHas('ad_campaigns',['id'=>$campaign->id,'status'=>'active','revision'=>4]);
+        // The role exception does not enable placements or bypass delivery policy.
+        $this->assertDatabaseHas('ad_placements',['key'=>'home.promo','enabled'=>false]);
+        foreach ([
+            ['sponsor.transition','sponsor',$sponsor->id,'verified'],
+            ['creative.review','creative',$creative->id,'approved:1'],
+            ['campaign.transition','campaign',$campaign->id,'approved:3'],
+            ['campaign.transition','campaign',$campaign->id,'active:4'],
+        ] as [$action,$type,$id,$state]) {
+            $this->assertDatabaseHas('ad_admin_audits',[
+                'admin_id'=>$admin->id,'action'=>$action,'subject_type'=>$type,
+                'subject_id'=>$id,'new_state'=>$state,'reason'=>$confirm['reason'],
+            ]);
+        }
+    }
+
     public function test_uploaded_creative_must_be_reviewed_by_independent_operator_and_revised_again(): void
     {
         [$sponsor,$existing,$campaign]=$this->creativeReady();
-        $manager=$this->admin(['advertising.read','advertising.manage']);
+        $manager=$this->admin(['advertising.read','advertising.manage','advertising.review']);
         $this->be($manager,'admin');
         $data=[
             'sponsor_id'=>$sponsor,'title'=>'Original Sponsor Artwork',
@@ -469,7 +539,7 @@ final class OrbitM20AdvertisingTest extends TestCase
             'placement'=>'home.promo','request_id'=>(string)Str::uuid(),
         ])->assertOk()->json('data');
         $this->assertNotNull($before);
-        $manager=$this->admin(['advertising.read','advertising.manage']);
+        $manager=$this->admin(['advertising.read','advertising.manage','advertising.review']);
         $this->be($manager,'admin');
         $this->post('/admin/advertising/campaigns/'.$campaign.'/edit',[
             'revision'=>3,'name'=>'Reviewed edited campaign','sponsor_id'=>$sponsor,

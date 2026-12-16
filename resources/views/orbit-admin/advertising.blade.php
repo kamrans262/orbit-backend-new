@@ -2,6 +2,7 @@
 @section('title','Advertisements & Sponsorships')
 @section('crumb') ADVERTISEMENTS / {{ strtoupper($area) }} @endsection
 @section('content')
+@php($canSelfApprove = auth()->guard('admin')->user()?->canPerform('*') ?? false)
 <div class="page-heading">
   <div>
     <p class="eyebrow">SPONSORSHIP / AD OPERATIONS</p>
@@ -48,7 +49,7 @@
 </section>
 @elseif($area==='sponsors')
 <section class="panel">
-  <div class="panel-head"><div><h2>Sponsor directory</h2><p>Draft sponsor records require independent verification. A suspended or archived sponsor immediately stops all delivery.</p></div></div>
+  <div class="panel-head"><div><h2>Sponsor directory</h2><p>Draft sponsor records require verification by another operator or a Super Admin. A suspended or archived sponsor immediately stops all delivery.</p></div></div>
   @include('orbit-admin.partials.advertising-filters', ['area'=>$area])
 
   @if(auth()->guard('admin')->user()?->canPerform('advertising.manage'))
@@ -83,7 +84,7 @@
           <form method="post" action="{{ route('orbit.admin.advertising.sponsors.status',['sponsor'=>$sponsor->id]) }}">@csrf
             <label>Action<select name="status" required>
               @foreach(['verified'=>'Verify independently','suspended'=>'Suspend','archived'=>'Archive'] as $code=>$label)
-                @if($sponsor->status!==$code && ($code!=='verified' || $sponsor->created_by!==auth()->guard('admin')->id()))<option value="{{ $code }}">{{ $label }}</option>@endif
+                @if($sponsor->status!==$code && ($code!=='verified' || $sponsor->created_by!==auth()->guard('admin')->id() || $canSelfApprove))<option value="{{ $code }}">{{ $code==='verified' && $sponsor->created_by===auth()->guard('admin')->id() ? 'Verify (Super Admin)' : $label }}</option>@endif
               @endforeach
             </select></label>
             <label>Reason<input type="text" name="reason" minlength="10" maxlength="500" required></label>
@@ -99,7 +100,7 @@
 </section>
 @elseif($area==='creatives')
 <section class="panel">
-  <div class="panel-head"><div><h2>Creative review queue</h2><p>Image assets are stored privately. Only reviewed exact revisions can be served; revisions invalidate campaign eligibility.</p></div></div>
+  <div class="panel-head"><div><h2>Creative review queue</h2><p>Image assets are stored privately. Only reviewed exact revisions can be served; revisions invalidate campaign eligibility. Super Admins may approve their own submissions.</p></div></div>
   @include('orbit-admin.partials.advertising-filters', ['area'=>$area])
 
   @if(auth()->guard('admin')->user()?->canPerform('advertising.manage'))
@@ -127,10 +128,10 @@
           @endif
         </td>
         <td>
-          @if($creative->status==='pending' && $creative->submitted_by!==auth()->guard('admin')->id() && auth()->guard('admin')->user()?->canPerform('advertising.review'))
+          @if($creative->status==='pending' && ($creative->submitted_by!==auth()->guard('admin')->id() || $canSelfApprove) && auth()->guard('admin')->user()?->canPerform('advertising.review'))
           <form method="post" action="{{ route('orbit.admin.advertising.creatives.review',['creative'=>$creative->id]) }}">@csrf
             <input type="hidden" name="revision" value="{{ $creative->revision }}">
-            <label>Decision<select name="action"><option value="approved">Approve</option><option value="rejected">Reject</option></select></label>
+            <label>Decision<select name="action"><option value="approved">Approve</option>@if($creative->submitted_by!==auth()->guard('admin')->id())<option value="rejected">Reject</option>@endif</select></label>
             <label>Review reason<input name="reason" required minlength="10" maxlength="500"></label>
             <label><input type="checkbox" name="confirm" value="1" required> Confirm</label>
             <button class="btn secondary" type="submit">Save Review</button>
@@ -159,7 +160,7 @@
 </section>
 @elseif($area==='campaigns')
 <section class="panel">
-  <div class="panel-head"><div><h2>Campaign management</h2><p>Separate create, submit, independent approval and activation. Active status never bypasses the verified sponsor, approved creative, schedule, domain or placement gates.</p></div></div>
+  <div class="panel-head"><div><h2>Campaign management</h2><p>Separate create, submit, approval and activation. Super Admins may approve their own campaigns. Active status never bypasses the verified sponsor, approved creative, schedule, domain or placement gates.</p></div></div>
   @include('orbit-admin.partials.advertising-filters', ['area'=>$area])
 
   @if(auth()->guard('admin')->user()?->canPerform('advertising.manage'))
@@ -191,7 +192,7 @@
             'active'=>['paused','completed'],'paused'=>['scheduled','active','completed','archived'],
             'rejected'=>['draft','archived'],'completed'=>['archived'],'archived'=>[]];
           $allowed=array_filter($states[$campaign->status]??[],
-            fn($next)=>($next!=='approved' || $campaign->created_by!==auth()->guard('admin')->id()) && auth()->guard('admin')->user()?->canPerform(in_array($next,['approved','rejected'],true)?'advertising.review':'advertising.manage'));
+            fn($next)=>($next!=='approved' || $campaign->created_by!==auth()->guard('admin')->id() || $canSelfApprove) && auth()->guard('admin')->user()?->canPerform(in_array($next,['approved','rejected'],true)?'advertising.review':'advertising.manage'));
         @endphp
         @if($allowed)
         <form method="post" action="{{ route('orbit.admin.advertising.campaigns.transition',['campaign'=>$campaign->id]) }}">@csrf

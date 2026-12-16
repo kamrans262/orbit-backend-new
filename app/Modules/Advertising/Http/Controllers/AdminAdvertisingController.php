@@ -220,7 +220,7 @@ final class AdminAdvertisingController extends Controller
             $this->audit('sponsor.edited','sponsor',$sponsor,$data['reason'],
                 $row->status,$changeDomain?'draft':$row->status);
         },3);
-        return back()->with('status','Sponsor details saved. Destination changes require new independent verification.');
+        return back()->with('status','Sponsor details saved. Destination changes require new verification.');
     }
 
     public function sponsorStatus(Request $r,string $sponsor)
@@ -233,8 +233,8 @@ final class AdminAdvertisingController extends Controller
             $to=$data['status'];
             abort_unless($row->status!=='archived' && $row->status!==$to,409,'Invalid sponsor transition.');
             if ($to==='verified') {
-                abort_unless($this->admin()->id!==$row->created_by,
-                    403,'An independent operator must verify this sponsor.');
+                abort_unless($this->admin()->id!==$row->created_by || $this->admin()->canPerform('*'),
+                    403,'An independent operator or Super Admin must verify this sponsor.');
                 $this->checkDomain($row->approved_domain);
             }
             DB::table('ad_sponsors')->where('id',$sponsor)->update([
@@ -346,7 +346,7 @@ final class AdminAdvertisingController extends Controller
                 $this->audit('creative.submitted','creative',$id,$data['reason'],null,'pending:1');
             },3);
         } catch (\Throwable $e) { Storage::disk('local')->delete($path); throw $e; }
-        return back()->with('status','Creative uploaded privately; awaiting independent review.');
+        return back()->with('status','Creative uploaded privately; awaiting review.');
     }
 
     public function reviseCreative(Request $r,string $creative)
@@ -391,8 +391,9 @@ final class AdminAdvertisingController extends Controller
             abort_unless($row && $row->status==='pending'
                 && (int)$row->revision===(int)$data['revision'],409,
                 'Stale creative revision.');
-            abort_unless($row->submitted_by!==$this->admin()->id,
-                403,'Creator cannot approve their own creative.');
+            abort_unless($row->submitted_by!==$this->admin()->id
+                || ($data['action']==='approved' && $this->admin()->canPerform('*')),
+                403,'Only a Super Admin may approve their own creative.');
             DB::table('ad_creatives')->where('id',$creative)->update([
                 'status'=>$data['action'],'reviewed_by'=>$this->admin()->id,
                 'reviewed_at'=>now('UTC'),
@@ -487,7 +488,7 @@ final class AdminAdvertisingController extends Controller
                 'starts_at'=>$data['starts_at'],'ends_at'=>$data['ends_at'],
                 'priority'=>$data['priority'],'status'=>'draft',
                 'revision'=>$old->revision+1,
-                // The last editor may never self-approve the revised campaign.
+                // The last editor requires independent approval unless they are a Super Admin.
                 'created_by'=>$this->admin()->id,
                 'reviewed_by'=>null,'reviewed_at'=>null,'updated_at'=>now('UTC'),
             ]);
@@ -531,8 +532,8 @@ final class AdminAdvertisingController extends Controller
             abort_unless(in_array($to,$allowed[$row->status]??[],true),409,
                 'Invalid campaign transition.');
             if ($to==='approved') abort_unless(
-                $row->created_by!==$this->admin()->id,403,
-                'Campaign creator cannot approve their own campaign.');
+                $row->created_by!==$this->admin()->id || $this->admin()->canPerform('*'),403,
+                'Only a Super Admin may approve their own campaign.');
             if (in_array($to,['pending','approved','scheduled','active'],true)) {
                 $creative=DB::table('ad_creatives')->where('id',$row->creative_id)->first();
                 $sponsor=DB::table('ad_sponsors')->where('id',$row->sponsor_id)->first();
