@@ -42,16 +42,34 @@ with sync_playwright() as p:
             page.set_content(fixture.read_text(encoding="utf-8"), wait_until="load")
             if fixture.name == "populated-creative.html":
                 page.locator(".record-card details summary").first.click()
+            if fixture.name == "populated-campaign.html":
+                form = page.locator("[data-quick-campaign]")
+                sponsor_mode = form.locator("[data-sponsor-mode]")
+                sponsor = form.locator("[data-sponsor-select]")
+                creative_mode = form.locator("[data-creative-mode]")
+                creative = form.locator("[data-creative-select]")
+                sponsor_mode.select_option("existing")
+                sponsor.select_option(index=1)
+                creative_mode.select_option("existing")
+                creative.select_option(index=1)
+                assert creative.input_value(), "Approved creative must be selectable for its sponsor"
+                assert form.locator('[data-creative-fields="new"]').is_hidden()
+                sponsor_mode.select_option("new")
+                assert creative_mode.input_value() == "new"
+                assert form.locator('[data-sponsor-fields="new"]').is_visible()
+                assert form.locator('[data-creative-fields="new"]').is_visible()
+                assert form.locator('input[name="asset"]').get_attribute("required") is not None
+                assert sponsor.is_disabled()
             result = page.evaluate("""() => {
                 const main = document.querySelector('.content');
                 if (!main) return {missing: true};
                 const children = [...main.children].filter(el => el.matches('.page-heading,.panel,.stat-grid,.two-col,.form-layout,.notice,.back,.admin-guidance,footer') && el.getBoundingClientRect().height > 0);
                 const gaps = children.slice(1).map((el,i) => el.getBoundingClientRect().top - children[i].getBoundingClientRect().bottom);
                 const overflow = document.documentElement.scrollWidth - window.innerWidth;
-                const clipped = [...document.querySelectorAll('.record-card input:not([type=hidden]),.record-card select,.record-card button')].filter(el => {
+                const clipped = [...document.querySelectorAll('.record-card input:not([type=hidden]),.record-card select,.record-card button,[data-quick-campaign] input:not([type=hidden]),[data-quick-campaign] select,[data-quick-campaign] button')].filter(el => {
                     const r = el.getBoundingClientRect();
                     if (!r.width || !r.height) return false;
-                    const c = el.closest('.record-card').getBoundingClientRect();
+                    const c = el.closest('.record-card,[data-quick-campaign]').getBoundingClientRect();
                     return r.left < c.left - 1 || r.right > c.right + 1;
                 }).length;
                 return {overflow, minGap: gaps.length ? Math.min(...gaps) : 100, clipped,
