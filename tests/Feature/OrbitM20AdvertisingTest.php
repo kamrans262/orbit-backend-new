@@ -377,11 +377,17 @@ final class OrbitM20AdvertisingTest extends TestCase
         ]+$confirm)->assertRedirect();
         $creative=DB::table('ad_creatives')->where('title','Self approval artwork')->first();
         $review='/admin/advertising/creatives/'.$creative->id.'/review';
-        $this->get('/admin/advertising/creatives')->assertOk()
+        $creativePage=$this->get('/admin/advertising/creatives')->assertOk()
             ->assertSee('class="record-card"',false)->assertSee('Review decision')
             ->assertSee('class="record-preview"',false)
             ->assertSee(route('orbit.admin.advertising.creatives.preview',['creative'=>$creative->id]),false)
             ->assertSee(route('orbit.admin.advertising.creatives.review',['creative'=>$creative->id]),false);
+        if ($dir=getenv('ORBIT_ADMIN_UI_FIXTURES')) {
+            if (!is_dir($dir)) mkdir($dir,0700,true);
+            file_put_contents($dir.'/populated-creative.html',$creativePage->getContent());
+            file_put_contents($dir.'/creative.png',Storage::disk('local')->get($creative->private_path));
+            file_put_contents($dir.'/populated-sponsor.html',$this->get('/admin/advertising/sponsors')->assertOk()->getContent());
+        }
         $this->be($this->admin(['advertising.read']),'admin');
         $this->get('/admin/advertising/creatives')->assertOk()
             ->assertSee('Self approval artwork')->assertDontSee('class="record-preview"',false)
@@ -406,7 +412,11 @@ final class OrbitM20AdvertisingTest extends TestCase
         $transition='/admin/advertising/campaigns/'.$campaign->id.'/transition';
         $this->post($transition,['revision'=>1,'status'=>'active']+$confirm)->assertStatus(409);
         $this->post($transition,['revision'=>1,'status'=>'pending']+$confirm)->assertRedirect();
-        $this->get('/admin/advertising/campaigns')->assertOk()->assertSee('<option value="approved">Approved</option>',false);
+        $campaignPage=$this->get('/admin/advertising/campaigns')->assertOk()->assertSee('<option value="approved">Approved</option>',false);
+        if ($dir=getenv('ORBIT_ADMIN_UI_FIXTURES')) {
+            if (!is_dir($dir)) mkdir($dir,0700,true);
+            file_put_contents($dir.'/populated-campaign.html',$campaignPage->getContent());
+        }
         $this->post($transition,['revision'=>2,'status'=>'approved']+$confirm)->assertRedirect();
         $this->assertDatabaseHas('ad_campaigns',[
             'id'=>$campaign->id,'status'=>'approved','created_by'=>$admin->id,'reviewed_by'=>$admin->id,

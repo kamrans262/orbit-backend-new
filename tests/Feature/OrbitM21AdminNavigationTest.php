@@ -37,7 +37,12 @@ final class OrbitM21AdminNavigationTest extends TestCase
         $this->get('/admin/start')->assertRedirect(route('orbit.admin.dashboard'));
         foreach($groups as $group)foreach($group['children'] as $link){
             $this->assertTrue(Route::has($link['route']));
-            $this->get(route($link['route']))->assertOk();
+            $page=$this->get(route($link['route']))->assertOk();
+            // Only CI's disposable synthetic database is exported, never production.
+            if ($dir=getenv('ORBIT_ADMIN_UI_FIXTURES')) {
+                if (!is_dir($dir)) mkdir($dir,0700,true);
+                file_put_contents($dir.'/'.str_replace('.','-',$link['route']).'.html',$page->getContent());
+            }
         }
     }
 

@@ -37,6 +37,7 @@ jobs:
       CACHE_STORE: array
       QUEUE_CONNECTION: sync
       MAIL_MAILER: array
+      ORBIT_ADMIN_UI_FIXTURES: ${{ runner.temp }}/orbit-admin-ui-fixtures
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
@@ -76,6 +77,10 @@ jobs:
       - name: Preserve existing module operations
         run: |
           php artisan test --compact --display-warnings tests/Feature/OrbitM4SocialGraphTest.php tests/Feature/OrbitMessagingAdminTest.php tests/Feature/OrbitM14NotificationsTest.php tests/Feature/OrbitM15PlansTest.php tests/Feature/OrbitM16SosSafetyTest.php tests/Feature/OrbitM17ModerationTest.php tests/Feature/OrbitM18ActivityTest.php tests/Feature/OrbitM20AdvertisingTest.php
+      - name: Browser layout smoke check for authenticated Admin views
+        run: |
+          python3 -m pip install --quiet playwright
+          python3 tests/Browser/admin_layout_smoke.py
       - name: Google token verification and account linking
         run: php artisan test --compact --display-warnings tests/Feature/OrbitGoogleIdentityTest.php tests/Feature/OrbitCircleOnboardingPermissionTest.php
       - name: Consumer API regression for identity and earlier modules
