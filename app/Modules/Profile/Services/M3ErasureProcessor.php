@@ -18,6 +18,9 @@ final class M3ErasureProcessor
 {
     private const KNOWN_USER_FK_TABLES = [
         'user_identities', 'devices', 'orbit_sessions', 'orbit_user_preferences', 'profile_photos',
+        // Short-lived hashed restore challenges contain no backup contents.
+        // The user FK cascades on approved identity erasure.
+        'orbit_backup_challenges',
         'orbit_account_deletion_requests', 'orbit_data_retention_holds',
         'friend_requests', 'friendships', 'blocks', 'social_graph_revisions',
         'social_discovery_settings', 'social_friend_invites', 'social_contact_lookup_quotas',
@@ -127,6 +130,7 @@ final class M3ErasureProcessor
             'messaging_one_time_prekeys'=>['device_id'],
             'messaging_envelopes'=>['recipient_device_id'],
             'messaging_redactions'=>['recipient_device_id'],
+            'orbit_backup_restored_messages'=>['recipient_device_id'],
             'messaging_sender_key_envelopes'=>['recipient_device_id'],
             'notification_jobs'=>['device_id'],
             'relay_leases'=>['device_id','peer_device_id'],

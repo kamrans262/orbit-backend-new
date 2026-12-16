@@ -105,6 +105,24 @@ final class OrbitM3ErasureTest extends TestCase
         $this->assertDatabaseCount('orbit_erasure_receipts',0);
     }
 
+    public function test_backup_challenge_metadata_is_erased_with_approved_identity_scope(): void
+    {
+        config()->set('orbit_erasure.execution_enabled',true);
+        [$user,$id]=$this->request();[$other,$otherId]=$this->request();
+        foreach([$user,$other] as $account){
+            DB::table('orbit_backup_challenges')->insert(['id'=>(string)Str::uuid(),'user_id'=>$account->id,
+                'session_id'=>(string)Str::uuid(),'device_id'=>(string)Str::uuid(),
+                'source_device_id'=>(string)Str::uuid(),'backup_id'=>(string)Str::uuid(),
+                'code_hash'=>str_repeat('a',64),'expires_at'=>now()->subMinute(),
+                'created_at'=>now()->subHour(),'updated_at'=>now()->subHour()]);
+        }
+        $processor=app(M3ErasureProcessor::class);
+        $this->assertNotContains('orbit_backup_challenges',$processor->preview($id)['unregistered_tables']);
+        $this->assertSame('completed',$processor->execute($id,$this->operator(),'CHANGE-123456')['status']);
+        $this->assertDatabaseMissing('orbit_backup_challenges',['user_id'=>$user->id]);
+        $this->assertDatabaseHas('orbit_backup_challenges',['user_id'=>$other->id]);
+    }
+
     public function test_current_scope_erases_only_approved_user_records_and_preserves_anonymous_receipt(): void
     {
         config()->set('orbit_erasure.execution_enabled',true);
