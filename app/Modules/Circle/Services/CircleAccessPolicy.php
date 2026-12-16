@@ -88,6 +88,14 @@ final class CircleAccessPolicy
             ->where('subject_user_id',$subject)
             ->where('permission_key',$capability)->first();
         if($capability==='message')return app(CircleConsentPolicy::class)->messageAllowed($grant);
+        // Everyone permits contact from authenticated, nonblocked Circle members
+        // without a second opt-in. An explicit Circle Ping permission remains
+        // authoritative: disabled, expired, or invalid consent denies access.
+        // My Circle still requires an affirmative reviewed grant.
+        if($capability==='ping' && $audience==='Everyone') {
+            return $grant === null ||
+                app(CircleConsentPolicy::class)->consentCurrentlyValid($grant,'ping');
+        }
         return $grant !== null &&
             app(CircleConsentPolicy::class)->consentCurrentlyValid($grant,$capability);
     }
