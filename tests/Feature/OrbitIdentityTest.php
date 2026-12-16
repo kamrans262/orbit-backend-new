@@ -68,8 +68,9 @@ final class OrbitIdentityTest extends TestCase
         $this->withToken($first['access_token'])->postJson($path.'/request',[
             'backup_id'=>$backup,'source_device_id'=>$source,'email'=>'wrong@example.test'])->assertUnprocessable();
         $challenge=$this->postJson($path.'/request',[
-            'backup_id'=>$backup,'source_device_id'=>$source,'email'=>'member@example.test'])
-            ->assertOk()->assertJsonMissingPath('data.code')->json('data.challenge_id');
+            'backup_id'=>$backup,'source_device_id'=>$source])
+            ->assertOk()->assertJsonPath('data.masked_email','m***@example.test')
+            ->assertJsonMissingPath('data.code')->json('data.challenge_id');
         $this->assertDatabaseHas('otp_challenges',['purpose'=>'login','consumed_at'=>null]);
         DB::table('orbit_backup_challenges')->where('id',$challenge)->update([
             'code_hash'=>hash_hmac('sha256','orbit-backup-v1|'.$challenge.'|472819',(string)config('app.key'))]);

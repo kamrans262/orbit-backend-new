@@ -40,12 +40,18 @@ final class BackupController extends Controller
     public function requestCode(Request $r):JsonResponse{
         $s=$this->session($r);
         $d=$r->validate(['backup_id'=>'required|uuid','source_device_id'=>'required|uuid',
-            'email'=>'required|email|max:190']);
+            'email'=>'sometimes|required|email|max:190']);
         $this->source($s->user_id,$d['source_device_id']);
-        $email=strtolower(trim($d['email']));
-        abort_unless(DB::table('user_identities')->where('user_id',$s->user_id)
-            ->where('provider','email')->where('email_norm',$email)->whereNotNull('verified_at')->exists(),
-            422,'Use a verified email on this account.');
+        // Auto-select the oldest verified registered email; legacy clients
+        // may still specify an address belonging to the same account.
+        $addresses=DB::table('user_identities')->where('user_id',$s->user_id)
+            ->where('provider','email')->whereNotNull('verified_at')->whereNotNull('email_norm');
+        if(isset($d['email']))$addresses->where('email_norm',strtolower(trim($d['email'])));
+        $email=$addresses->orderBy('created_at')->orderBy('id')->value('email_norm');
+        abort_unless(is_string($email)&&filter_var($email,FILTER_VALIDATE_EMAIL),
+            422,'A verified registered email is required to restore.');
+        [$local,$domain]=explode('@',$email,2);
+        $masked=substr($local,0,1).'***@'.$domain;
         $key='orbit:backup:request:'.$this->hash($s->user_id);
         abort_if(RateLimiter::tooManyAttempts($key,3),429,'Try again in a few minutes.');
         RateLimiter::hit($key,600);
@@ -66,7 +72,7 @@ final class BackupController extends Controller
             DB::table('orbit_backup_challenges')->where('id',$id)->delete();
             abort(503,'Recovery email could not be delivered.');
         }
-        return $this->response(['challenge_id'=>$id]);
+        return $this->response(['challenge_id'=>$id,'masked_email'=>$masked]);
     }
     public function verifyCode(Request $r):JsonResponse{
         $s=$this->session($r);$d=$r->validate(['challenge_id'=>'required|uuid','code'=>'required|digits:6']);
