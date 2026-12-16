@@ -344,7 +344,8 @@ final class OrbitM20AdvertisingTest extends TestCase
             foreach (['sponsors'=>'Sponsor directory','creatives'=>'Creative review queue',
                 'campaigns'=>'Campaign management','placements'=>'Placement allowlist'] as $area=>$heading) {
                 $this->get('/admin/advertising/'.$area)->assertOk()
-                    ->assertSee($heading)->assertViewHas('canSelfApprove',$permissions===['*']);
+                    ->assertSee($heading)->assertSee('class="record-list"',false)
+                    ->assertViewHas('canSelfApprove',$permissions===['*']);
             }
         }
     }
@@ -377,7 +378,15 @@ final class OrbitM20AdvertisingTest extends TestCase
         $creative=DB::table('ad_creatives')->where('title','Self approval artwork')->first();
         $review='/admin/advertising/creatives/'.$creative->id.'/review';
         $this->get('/admin/advertising/creatives')->assertOk()
+            ->assertSee('class="record-card"',false)->assertSee('Review decision')
+            ->assertSee('class="record-preview"',false)
+            ->assertSee(route('orbit.admin.advertising.creatives.preview',['creative'=>$creative->id]),false)
             ->assertSee(route('orbit.admin.advertising.creatives.review',['creative'=>$creative->id]),false);
+        $this->be($this->admin(['advertising.read']),'admin');
+        $this->get('/admin/advertising/creatives')->assertOk()
+            ->assertSee('Self approval artwork')->assertDontSee('class="record-preview"',false)
+            ->assertDontSee(route('orbit.admin.advertising.creatives.review',['creative'=>$creative->id]),false);
+        $this->be($admin,'admin');
         $this->post($review,['revision'=>2,'action'=>'approved']+$confirm)->assertStatus(409);
         $this->post($review,['revision'=>1,'action'=>'rejected']+$confirm)->assertForbidden();
         $this->post($review,['revision'=>1,'action'=>'approved']+$confirm)->assertRedirect();

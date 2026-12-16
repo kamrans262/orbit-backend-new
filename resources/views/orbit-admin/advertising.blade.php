@@ -47,11 +47,9 @@
   </div>
 </section>
 @elseif($area==='sponsors')
-<section class="panel">
-  <div class="panel-head"><div><h2>Sponsor directory</h2><p>Draft sponsor records require verification by another operator or a Super Admin. A suspended or archived sponsor immediately stops all delivery.</p></div></div>
-  @include('orbit-admin.partials.advertising-filters', ['area'=>$area])
-
   @if(auth()->guard('admin')->user()?->canPerform('advertising.manage'))
+<section class="panel">
+  <div class="panel-head"><div><h2>Create sponsor</h2><p>Register the sponsor and its approved destination before verification.</p></div></div>
   <form method="post" action="{{ route('orbit.admin.advertising.sponsors.create') }}">@csrf
     <label>Sponsor display name<input type="text" name="display_name" maxlength="150" required></label>
     <label>Legal name<input type="text" name="legal_name" maxlength="180" required></label>
@@ -61,16 +59,25 @@
     <label><input type="checkbox" name="confirm" value="1" required> Confirm sponsor creation</label>
     <button type="submit" class="btn primary">Create Sponsor Draft</button>
   </form>
+</section>
   @endif
-  <div class="table-scroll"><table>
-    <thead><tr><th>SPONSOR</th><th>LEGAL NAME</th><th>APPROVED DOMAIN</th><th>STATUS</th><th>VERIFICATION</th><th>OPERATIONS</th></tr></thead>
-    <tbody>@forelse($sponsors as $sponsor)
-      <tr><td>{{ $sponsor->display_name }}<p><code>{{ $sponsor->id }}</code></p></td><td>{{ $sponsor->legal_name }}</td>
-        <td>{{ $sponsor->approved_domain }}</td><td>{{ ucfirst($sponsor->status) }}</td>
-        <td>{{ ucfirst($sponsor->verification_status) }}</td>
-        <td>
+<section class="panel">
+  <div class="panel-head"><div><h2>Sponsor directory</h2><p>Draft sponsor records require verification by another operator or a Super Admin. A suspended or archived sponsor immediately stops all delivery.</p></div></div>
+  @include('orbit-admin.partials.advertising-filters', ['area'=>$area])
+
+  <div class="record-list">
+    @forelse($sponsors as $sponsor)
+    <article class="record-card">
+      <header class="record-header"><div><h3>{{ $sponsor->display_name }}</h3><code class="record-id">{{ $sponsor->id }}</code></div><span class="pill {{ in_array($sponsor->status,['verified','approved','active'],true)?'success':(in_array($sponsor->status,['rejected','suspended'],true)?'danger':($sponsor->status==='pending'?'pending':'neutral')) }}">{{ ucfirst($sponsor->status) }}</span></header>
+      <div class="record-body">
+        <dl class="record-meta">
+          <div><dt>Legal name</dt><dd>{{ $sponsor->legal_name }}</dd></div>
+          <div><dt>Verification</dt><dd>{{ ucfirst($sponsor->verification_status) }}</dd></div>
+          <div class="wide"><dt>Approved domain</dt><dd>{{ $sponsor->approved_domain }}</dd></div>
+        </dl>
+        <div class="record-actions">
           @if(auth()->guard('admin')->user()?->canPerform('advertising.manage') && $sponsor->status!=='archived')
-          <details><summary>Edit Sponsor</summary>
+          <details class="record-action"><summary>Edit Sponsor</summary>
           <form method="post" action="{{ route('orbit.admin.advertising.sponsors.edit',['sponsor'=>$sponsor->id]) }}">@csrf
             <label>Display name<input name="display_name" required maxlength="150" value="{{ $sponsor->display_name }}"></label>
             <label>Legal name<input name="legal_name" required maxlength="180" value="{{ $sponsor->legal_name }}"></label>
@@ -80,6 +87,7 @@
             <label><input type="checkbox" name="confirm" value="1" required> Confirm details update</label>
             <button class="btn secondary">Save Sponsor</button>
           </form></details>
+          <div class="record-action"><h4>Verification &amp; status</h4>
           <form method="post" action="{{ route('orbit.admin.advertising.sponsors.status',['sponsor'=>$sponsor->id]) }}">@csrf
             <label>Action<select name="status" required>
               @foreach(['verified'=>'Verify independently','suspended'=>'Suspend','archived'=>'Archive'] as $code=>$label)
@@ -88,21 +96,20 @@
             </select></label>
             <label>Reason<input type="text" name="reason" minlength="10" maxlength="500" required></label>
             <label><input type="checkbox" name="confirm" value="1" required> Confirm</label>
-            <button class="btn secondary">Update Sponsor</button>
-          </form>
-          @else Read-only @endif
-        </td>
-      </tr>
-    @empty<tr><td colspan="6">No sponsor records yet.</td></tr>@endforelse</tbody>
-  </table></div>
+            <button class="btn primary">Update Sponsor</button>
+          </form></div>
+          @else <p class="record-note">Read-only</p> @endif
+        </div>
+      </div>
+    </article>
+    @empty<div class="empty-state">No sponsor records yet.</div>@endforelse
+  </div>
   {{ $sponsors->links() }}
 </section>
 @elseif($area==='creatives')
-<section class="panel">
-  <div class="panel-head"><div><h2>Creative review queue</h2><p>Image assets are stored privately. Only reviewed exact revisions can be served; revisions invalidate campaign eligibility. Super Admins may approve their own submissions.</p></div></div>
-  @include('orbit-admin.partials.advertising-filters', ['area'=>$area])
-
   @if(auth()->guard('admin')->user()?->canPerform('advertising.manage'))
+<section class="panel">
+  <div class="panel-head"><div><h2>Submit creative</h2><p>Upload the advertising artwork and destination for review.</p></div></div>
   <form method="post" enctype="multipart/form-data" action="{{ route('orbit.admin.advertising.creatives.upload') }}">@csrf
     <label>Sponsor<input name="sponsor_id" list="advertising-sponsor-choices" maxlength="36" required placeholder="Sponsor UUID from directory"></label>
     <label>Headline<input type="text" name="title" maxlength="120" required></label>
@@ -113,21 +120,35 @@
     <label><input type="checkbox" name="confirm" value="1" required> Confirm private upload</label>
     <button class="btn primary">Submit Creative for Review</button>
   </form>
+</section>
   @endif
-  <div class="table-scroll"><table><thead>
-    <tr><th>TITLE</th><th>SPONSOR</th><th>REVISION</th><th>STATE</th><th>ASSET</th><th>REVIEW</th><th>REVISION</th></tr></thead>
-    <tbody>@forelse($creatives as $creative)
-      <tr>
-        <td>{{ $creative->title }}<p><code>{{ $creative->id }}</code></p><p>{{ $creative->subtitle }}</p><small>{{ $creative->cta_url }}</small></td>
-        <td>{{ $creative->sponsor_name??'Unknown' }}</td>
-        <td>{{ $creative->revision }}</td><td>{{ ucfirst($creative->status) }}</td>
-        <td>{{ $creative->width }}×{{ $creative->height }} / {{ $creative->mime }}
+<section class="panel">
+  <div class="panel-head"><div><h2>Creative review queue</h2><p>Image assets are stored privately. Only reviewed exact revisions can be served; revisions invalidate campaign eligibility. Super Admins may approve their own submissions.</p></div></div>
+  @include('orbit-admin.partials.advertising-filters', ['area'=>$area])
+
+  <div class="record-list">
+    @forelse($creatives as $creative)
+    <article class="record-card">
+      <header class="record-header"><div><h3>{{ $creative->title }}</h3><code class="record-id">{{ $creative->id }}</code></div><span class="pill {{ in_array($creative->status,['verified','approved','active'],true)?'success':(in_array($creative->status,['rejected','suspended'],true)?'danger':($creative->status==='pending'?'pending':'neutral')) }}">{{ ucfirst($creative->status) }}</span></header>
+      <div class="record-body">
+        <div>
           @if(auth()->guard('admin')->user()?->canPerform('advertising.review'))
-            <p><a class="btn secondary" href="{{ route('orbit.admin.advertising.creatives.preview',['creative'=>$creative->id]) }}">Review Image</a></p>
+          <div class="record-preview">
+            <img loading="lazy" decoding="async" src="{{ route('orbit.admin.advertising.creatives.preview',['creative'=>$creative->id]) }}" alt="Advertising artwork for {{ $creative->title }}">
+            <a class="btn secondary" href="{{ route('orbit.admin.advertising.creatives.preview',['creative'=>$creative->id]) }}">Review Image</a>
+          </div>
           @endif
-        </td>
-        <td>
+          <dl class="record-meta">
+            <div><dt>Sponsor</dt><dd>{{ $creative->sponsor_name??'Unknown' }}</dd></div>
+            <div><dt>Revision</dt><dd>{{ $creative->revision }}</dd></div>
+            <div class="wide"><dt>Supporting text</dt><dd>{{ $creative->subtitle }}</dd></div>
+            <div class="wide"><dt>Destination</dt><dd>{{ $creative->cta_url }}</dd></div>
+            <div class="wide"><dt>Image</dt><dd>{{ $creative->width }} × {{ $creative->height }} · {{ $creative->mime }}</dd></div>
+          </dl>
+        </div>
+        <div class="record-actions">
           @if($creative->status==='pending' && ($creative->submitted_by!==auth()->guard('admin')->id() || $canSelfApprove) && auth()->guard('admin')->user()?->canPerform('advertising.review'))
+          <div class="record-action"><h4>Review decision</h4>
           <form method="post" action="{{ route('orbit.admin.advertising.creatives.review',['creative'=>$creative->id]) }}">@csrf
             <input type="hidden" name="revision" value="{{ $creative->revision }}">
             <label>Decision<select name="action">
@@ -138,13 +159,11 @@
              </select></label>
             <label>Review reason<input name="reason" required minlength="10" maxlength="500"></label>
             <label><input type="checkbox" name="confirm" value="1" required> Confirm</label>
-            <button class="btn secondary" type="submit">Save Review</button>
-          </form>
-          @else {{ $creative->reviewed_at??'Awaiting review' }} @endif
-        </td>
-        <td>
+            <button class="btn primary" type="submit">Save Review</button>
+          </form></div>
+          @else <p class="record-note">{{ $creative->reviewed_at?'Reviewed '.$creative->reviewed_at:'Awaiting review' }}</p> @endif
           @if(auth()->guard('admin')->user()?->canPerform('advertising.manage'))
-          <details><summary>Revise creative</summary>
+          <details class="record-action"><summary>Revise creative</summary>
             <form method="post" enctype="multipart/form-data" action="{{ route('orbit.admin.advertising.creatives.revise',['creative'=>$creative->id]) }}">@csrf
               <input type="hidden" name="sponsor_id" value="{{ $creative->sponsor_id }}">
               <label>Headline<input name="title" required maxlength="120" value="{{ $creative->title }}"></label>
@@ -156,18 +175,18 @@
               <button class="btn secondary">Submit Revision</button>
             </form>
           </details>
-          @else Read-only @endif
-        </td>
-      </tr>
-    @empty<tr><td colspan="7">No creative submissions.</td></tr>@endforelse</tbody></table></div>
+          @else <p class="record-note">Read-only revision controls</p> @endif
+        </div>
+      </div>
+    </article>
+    @empty<div class="empty-state">No creative submissions.</div>@endforelse
+  </div>
   {{ $creatives->links() }}
 </section>
 @elseif($area==='campaigns')
-<section class="panel">
-  <div class="panel-head"><div><h2>Campaign management</h2><p>Separate create, submit, approval and activation. Super Admins may approve their own campaigns. Active status never bypasses the verified sponsor, approved creative, schedule, domain or placement gates.</p></div></div>
-  @include('orbit-admin.partials.advertising-filters', ['area'=>$area])
-
   @if(auth()->guard('admin')->user()?->canPerform('advertising.manage'))
+<section class="panel">
+  <div class="panel-head"><div><h2>Create campaign</h2><p>Choose an approved creative, schedule and placements.</p></div></div>
   <form method="post" action="{{ route('orbit.admin.advertising.campaigns.create') }}">@csrf
     <label>Campaign name<input name="name" required maxlength="120"></label>
     <label>Sponsor<input name="sponsor_id" list="advertising-sponsor-choices" maxlength="36" required placeholder="Sponsor UUID from directory"></label>
@@ -181,15 +200,27 @@
     <label><input type="checkbox" name="confirm" value="1" required> Confirm draft creation</label>
     <button class="btn primary">Create Campaign Draft</button>
   </form>
+</section>
   @endif
-  <div class="table-scroll"><table><thead><tr><th>CAMPAIGN</th><th>STATE</th><th>SCHEDULE (UTC)</th><th>CREATIVE</th><th>REVISION</th><th>OPERATIONS</th></tr></thead>
-    <tbody>@forelse($campaigns as $campaign)
-    <tr><td>{{ $campaign->name }}<p><code>{{ $campaign->id }}</code></p><p>{{ $campaign->sponsor_name }}</p><p>Priority {{ $campaign->priority }}</p></td>
-      <td>{{ ucfirst($campaign->status) }}</td>
-      <td>{{ $campaign->starts_at }} – {{ $campaign->ends_at }}</td>
-      <td>{{ $campaign->creative_title??'Unavailable' }} (r{{ $campaign->creative_revision }})</td>
-      <td>{{ $campaign->revision }}</td>
-      <td>
+<section class="panel">
+  <div class="panel-head"><div><h2>Campaign management</h2><p>Separate create, submit, approval and activation. Super Admins may approve their own campaigns. Active status never bypasses the verified sponsor, approved creative, schedule, domain or placement gates.</p></div></div>
+  @include('orbit-admin.partials.advertising-filters', ['area'=>$area])
+
+  <div class="record-list">
+    @forelse($campaigns as $campaign)
+    <article class="record-card">
+      <header class="record-header"><div><h3>{{ $campaign->name }}</h3><code class="record-id">{{ $campaign->id }}</code></div><span class="pill {{ in_array($campaign->status,['verified','approved','active'],true)?'success':(in_array($campaign->status,['rejected','suspended'],true)?'danger':($campaign->status==='pending'?'pending':'neutral')) }}">{{ ucfirst($campaign->status) }}</span></header>
+      <div class="record-body">
+        <dl class="record-meta">
+          <div><dt>Sponsor</dt><dd>{{ $campaign->sponsor_name }}</dd></div>
+          <div><dt>Priority</dt><dd>{{ $campaign->priority }}</dd></div>
+          <div class="wide"><dt>Creative</dt><dd>{{ $campaign->creative_title??'Unavailable' }} (r{{ $campaign->creative_revision }})</dd></div>
+          <div><dt>Starts (UTC)</dt><dd>{{ $campaign->starts_at }}</dd></div>
+          <div><dt>Ends (UTC)</dt><dd>{{ $campaign->ends_at }}</dd></div>
+          <div><dt>Campaign revision</dt><dd>{{ $campaign->revision }}</dd></div>
+          <div><dt>Placements</dt><dd>{{ ($campaignPlacements->get($campaign->id)??collect())->pluck('placement_key')->implode(', ') ?: 'None' }}</dd></div>
+        </dl>
+        <div class="record-actions">
         @php
           $states=['draft'=>['pending','archived'],'pending'=>['draft','approved','rejected','archived'],
             'approved'=>['scheduled','active','archived'],'scheduled'=>['active','paused','completed','archived'],
@@ -199,6 +230,7 @@
             fn($next)=>($next!=='approved' || $campaign->created_by!==auth()->guard('admin')->id() || $canSelfApprove) && auth()->guard('admin')->user()?->canPerform(in_array($next,['approved','rejected'],true)?'advertising.review':'advertising.manage'));
         @endphp
         @if($allowed)
+        <div class="record-action"><h4>Campaign status</h4>
         <form method="post" action="{{ route('orbit.admin.advertising.campaigns.transition',['campaign'=>$campaign->id]) }}">@csrf
           <input type="hidden" name="revision" value="{{ $campaign->revision }}">
           <label>Next state<select name="status">
@@ -206,11 +238,11 @@
           </select></label>
           <label>Reason<input name="reason" minlength="10" maxlength="500" required></label>
           <label><input type="checkbox" name="confirm" value="1" required> Confirm change</label>
-          <button class="btn secondary">Transition</button>
-        </form>
-        @else No actions @endif
+          <button class="btn primary">Transition</button>
+        </form></div>
+        @else <p class="record-note">No actions available</p> @endif
         @if($campaign->status!=='archived' && auth()->guard('admin')->user()?->canPerform('advertising.manage'))
-          <details><summary>Edit Campaign (resets approval)</summary>
+          <details class="record-action"><summary>Edit Campaign (resets approval)</summary>
           <form method="post" action="{{ route('orbit.admin.advertising.campaigns.edit',['campaign'=>$campaign->id]) }}">@csrf
             <input type="hidden" name="revision" value="{{ $campaign->revision }}">
             <label>Name<input name="name" required maxlength="120" value="{{ $campaign->name }}"></label>
@@ -226,21 +258,29 @@
             <button class="btn secondary">Save Revised Campaign</button>
           </form></details>
         @endif
-      </td>
-    </tr>
-    @empty<tr><td colspan="6">No campaigns created.</td></tr>@endforelse</tbody></table></div>
+        </div>
+      </div>
+    </article>
+    @empty<div class="empty-state">No campaigns created.</div>@endforelse
+  </div>
   {{ $campaigns->links() }}
 </section>
 @elseif($area==='placements')
 <section class="panel">
   <div class="panel-head"><div><h2>Placement allowlist &amp; frequency policy</h2><p>Only the two approved UI component types may be configured. Actual delivery also requires the independently approved environment flags.</p></div></div>
-  <div class="table-scroll"><table><thead><tr><th>SLOT</th><th>EXISTING COMPONENT</th><th>STATE</th><th>CAPS</th><th>REVISION</th><th>CONTROL</th></tr></thead>
-  <tbody>@foreach($slots as $slot)
-    <tr><td>{{ $slot->key }}</td><td>{{ $slot->component_name }} / Sponsored</td>
-      <td>{{ $slot->enabled?'Enabled':'Disabled' }}</td>
-      <td>{{ $slot->daily_decision_cap??'Unset' }} decisions / {{ $slot->daily_impression_cap??'Unset' }} impressions per day</td>
-      <td>{{ $slot->rule_version }}</td>
-      <td>@if(auth()->guard('admin')->user()?->canPerform('advertising.manage'))
+  <div class="record-list">
+    @forelse($slots as $slot)
+    <article class="record-card">
+      <header class="record-header"><div><h3>{{ $slot->key }}</h3><p class="record-note">{{ $slot->component_name }} / Sponsored</p></div><span class="pill {{ $slot->enabled?'success':'neutral' }}">{{ $slot->enabled?'Enabled':'Disabled' }}</span></header>
+      <div class="record-body">
+        <dl class="record-meta">
+          <div><dt>Daily decisions</dt><dd>{{ $slot->daily_decision_cap??'Unset' }}</dd></div>
+          <div><dt>Daily impressions</dt><dd>{{ $slot->daily_impression_cap??'Unset' }}</dd></div>
+          <div><dt>Rule revision</dt><dd>{{ $slot->rule_version }}</dd></div>
+        </dl>
+        <div class="record-actions">
+        @if(auth()->guard('admin')->user()?->canPerform('advertising.manage'))
+        <div class="record-action"><h4>Placement controls</h4>
         <form method="post" action="{{ route('orbit.admin.advertising.placements.control',['placement'=>$slot->key]) }}">@csrf
           <input name="rule_version" type="hidden" value="{{ $slot->rule_version }}">
           <label>Status<select name="enabled"><option value="0">Disabled</option><option value="1" @selected($slot->enabled)>Enabled (only if approved)</option></select></label>
@@ -248,11 +288,14 @@
           <label>Daily impressions cap<input type="number" name="daily_impression_cap" min="1" max="{{ config('orbit_advertising.max_cap_per_day') }}" value="{{ $slot->daily_impression_cap }}"></label>
           <label>Policy justification<input name="reason" minlength="10" maxlength="500" required></label>
           <label><input type="checkbox" name="confirm" value="1" required> Confirm controls</label>
-          <button class="btn secondary">Save Placement</button>
-        </form>
-      @else Read-only @endif</td>
-    </tr>
-  @endforeach</tbody></table></div>
+          <button class="btn primary">Save Placement</button>
+        </form></div>
+        @else <p class="record-note">Read-only</p> @endif
+        </div>
+      </div>
+    </article>
+    @empty<div class="empty-state">No placement records.</div>@endforelse
+  </div>
 </section>
 @elseif($area==='analytics')
 <section class="panel">
