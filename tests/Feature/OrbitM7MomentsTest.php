@@ -108,6 +108,15 @@ final class OrbitM7MomentsTest extends TestCase
         $this->withToken($newToken)->postJson($sync,$body)->assertNotFound();
         $this->withToken($token)->getJson('/api/v1/me/moments/friend-sync')
             ->assertOk()->assertJsonPath('data.items.0.recipient_id',$new->id);
+        $this->withToken($token)->postJson($sync,array_replace($body,['revision'=>99]))->assertStatus(409);
+        DB::table('blocks')->insert(['blocker_id'=>$new->id,'blocked_id'=>$owner->id,'created_at'=>now()]);
+        $this->withToken($token)->getJson('/api/v1/me/moments/friend-sync')->assertOk()->assertJsonCount(0,'data.items');
+        $this->withToken($token)->postJson($sync,$body)->assertForbidden();
+        DB::table('blocks')->where('blocker_id',$new->id)->where('blocked_id',$owner->id)->delete();
+        $this->withToken($token)->patchJson('/api/v1/me/preferences/privacy',['moment_default_audience'=>'Selected People'])->assertOk();
+        $this->withToken($token)->getJson('/api/v1/me/moments/friend-sync')->assertOk()->assertJsonCount(0,'data.items');
+        $this->withToken($token)->postJson($sync,$body)->assertForbidden();
+        $this->withToken($token)->patchJson('/api/v1/me/preferences/privacy',['moment_default_audience'=>'All Friends'])->assertOk();
         $this->withToken($token)->postJson($sync,array_replace($body,['key_envelopes'=>$envelopes($originalDevice)]))->assertStatus(409);
         $this->withToken($token)->postJson($sync,$body)->assertOk()->assertJsonPath('data.added',true);
         $this->withToken($token)->postJson($sync,$body)->assertOk()->assertJsonPath('data.added',false);
