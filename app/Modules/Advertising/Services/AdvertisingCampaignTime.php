@@ -11,7 +11,9 @@ final class AdvertisingCampaignTime
     public static function zones(): array
     {
         // Include browser-reported IANA aliases (e.g. Asia/Calcutta).
-        return DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC);
+        // Exclude legacy abbreviations and non-zone metadata exposed by some PHP builds.
+        return array_values(array_filter(DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC),
+            static fn(string $zone): bool => $zone === 'UTC' || str_contains($zone, '/')));
     }
 
     public static function toUtc(string $value, string $timezone): string
