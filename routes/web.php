@@ -2,8 +2,10 @@
 
 use Illuminate\Support\Facades\Route;
 
+// Use the existing protected, role-aware admin entry point for the bare domain.
 Route::get('/', function () {
-    return view('welcome');
+    return redirect()->route('orbit.admin.landing')
+        ->header('Cache-Control', 'private, no-store');
 });
 
 // Browser fallback for a short-lived, single-use M4 friend invite.

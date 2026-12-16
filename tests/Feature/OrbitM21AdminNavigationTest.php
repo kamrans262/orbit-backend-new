@@ -112,6 +112,24 @@ final class OrbitM21AdminNavigationTest extends TestCase
         $this->delete('/admin/users/'.$member->id)->assertForbidden();
     }
 
+    public function test_root_uses_existing_admin_session_and_role_aware_landing(): void
+    {
+        $this->get('/')->assertRedirect(route('orbit.admin.landing'));
+        $this->get('/admin/start')->assertRedirect(route('orbit.admin.login'));
+
+        $this->be($this->admin(['*']), 'admin');
+        $this->get('/')->assertRedirect(route('orbit.admin.landing'));
+        $this->get('/admin/start')->assertRedirect(route('orbit.admin.dashboard'));
+
+        $this->be($this->admin(['users.read']), 'admin');
+        $this->get('/')->assertRedirect(route('orbit.admin.landing'));
+        $this->get('/admin/start')->assertRedirect(route('orbit.admin.users.index'));
+        $this->get('/admin')->assertForbidden();
+
+        $this->withSession(['orbit_admin_activity'=>time()-901])->get('/admin/start')
+            ->assertRedirect(route('orbit.admin.login'));
+    }
+
     public function test_admin_session_and_no_permission_boundaries(): void
     {
         $this->get('/admin/start')->assertRedirect(route('orbit.admin.login'));

@@ -10,10 +10,10 @@ class ExampleTest extends TestCase
     /**
      * A basic test example.
      */
-    public function test_the_application_returns_a_successful_response(): void
+    public function test_the_application_redirects_to_the_orbit_admin_entry_point(): void
     {
-        $response = $this->get('/');
-
-        $response->assertStatus(200);
+        $this->get('/')->assertRedirect(route('orbit.admin.landing'));
+        $this->get(route('orbit.admin.landing'))->assertRedirect(route('orbit.admin.login'));
+        $this->get(route('orbit.admin.login'))->assertOk()->assertViewIs('orbit-admin.login');
     }
 }
