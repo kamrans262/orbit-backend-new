@@ -188,14 +188,48 @@ final class OrbitIdentityTest extends TestCase
         $this->withToken($fresh['access_token'])->getJson('/api/v1/me')->assertForbidden();
         $this->getJson('/api/v1/me/devices')->assertForbidden();
         $this->postJson($path.'/approve')->assertForbidden();
+        Mail::fake();
         $this->postJson('/api/v1/devices/recovery/request',['recipient'=>'member@example.test',
-            'password'=>'ExistingTestPassword123!'])->assertForbidden();
+            'password'=>'ExistingTestPassword123!'])->assertStatus(202);
         $this->postJson('/api/v1/devices/register',['public_key'=>base64_encode(random_bytes(32))])->assertConflict();
         $this->postJson('/api/v1/devices/register',['public_key'=>$public])->assertOk()->assertJsonPath('data.trust_state','pending');
         $this->withToken($first['access_token'])->postJson($path.'/approve')->assertOk();
         $this->withToken($fresh['access_token'])->getJson('/api/v1/me')->assertOk();
         $this->withToken($first['access_token'])->getJson('/api/v1/me')->assertOk();
         $this->withToken($old['access_token'])->getJson('/api/v1/me')->assertUnauthorized();
+    }
+
+    public function test_removed_device_can_use_original_password_and_fresh_otp_recovery(): void
+    {
+        $first=$this->signIn();
+        $this->registerTrustedDevice($first);
+        $installation=(string)Str::uuid();
+        $old=$this->signIn('member@example.test',$installation);
+        $this->registerTrustedDevice($old);
+        $path='/api/v1/me/devices/'.$old['device']['id'];
+        $this->withToken($first['access_token'])->postJson($path.'/approve')->assertOk();
+        $this->deleteJson($path)->assertOk();
+        $fresh=$this->signIn('member@example.test',$installation);
+        $this->assertTrue($fresh['device_requires_approval']);
+        $this->withToken($fresh['access_token'])->getJson('/api/v1/me')->assertForbidden();
+        Mail::fake();
+        $credentials=['recipient'=>'member@example.test','password'=>'ExistingTestPassword123!'];
+        $this->postJson('/api/v1/devices/recovery/request',array_replace($credentials,['password'=>'wrong']))->assertUnprocessable();
+        $this->postJson('/api/v1/devices/recovery/request',$credentials)->assertStatus(202);
+        $challenge=DB::table('otp_challenges')->where('purpose','device_recovery')->whereNull('consumed_at')->first();
+        $this->assertNotNull($challenge);
+        $secret=hash('sha256',config('app.key').'|orbit-otp-v1',true);
+        DB::table('otp_challenges')->where('id',$challenge->id)->update([
+            'code_hash'=>hash_hmac('sha256',$challenge->id.'|472819',$secret),
+        ]);
+        $body=$credentials+['code'=>'472819','confirm_revoke_others'=>true];
+        $this->postJson('/api/v1/devices/recovery/complete',array_replace($body,['confirm_revoke_others'=>false]))->assertUnprocessable();
+        $this->postJson('/api/v1/devices/recovery/complete',array_replace($body,['code'=>'000000']))->assertUnprocessable();
+        $this->postJson('/api/v1/devices/recovery/complete',$body)->assertOk()->assertJsonPath('data.trust_state','trusted');
+        $this->getJson('/api/v1/me')->assertOk();
+        $this->withToken($first['access_token'])->getJson('/api/v1/me')->assertUnauthorized();
+        $this->withToken($old['access_token'])->getJson('/api/v1/me')->assertUnauthorized();
+        $this->assertDatabaseCount('devices',2);
     }
 
     public function test_removed_device_without_another_trusted_device_cannot_reopen_registration(): void

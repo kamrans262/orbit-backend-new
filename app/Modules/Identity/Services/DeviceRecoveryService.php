@@ -22,11 +22,6 @@ final class DeviceRecoveryService
         return $user && $user->status === 'active' && !$user->deletion_requested_at &&
             $device && $device->user_id === $user->id && !$device->revoked_at &&
             $device->trust_state === 'pending' && $device->public_key &&
-            // Reopening a removed device preserves its historical key identity.
-            // It must be explicitly approved by another trusted device; the
-            // lost-device flow must not silently undo a previous revocation.
-            !DB::table('orbit_identity_events')->where('user_id',$user->id)
-                ->where('device_id',$device->id)->where('action','device.reapproval_requested')->exists() &&
             OrbitDevice::query()->where('user_id', $user->id)
                 ->where('trust_state', 'trusted')->whereNull('revoked_at')->exists();
     }
