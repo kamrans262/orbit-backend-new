@@ -203,7 +203,8 @@
       <td>{{ $item->scope }}</td><td>{{ ucfirst($item->status) }}</td><td>{{ $item->created_at }}</td>
       <td>
       @if($item->status==='pending' && auth()->guard('admin')->user()?->canPerform('moderation.appeals'))
-        <form method="post" action="{{ route('orbit.admin.moderation.appeals.decision',['appeal'=>$item->id]) }}">@csrf
+        <details class="table-action"><summary>Review appeal</summary>
+<form method="post" action="{{ route('orbit.admin.moderation.appeals.decision',['appeal'=>$item->id]) }}">@csrf
           <input type="hidden" name="revision" value="{{ $item->revision }}">
           <label>Decision<select name="decision"><option value="upheld">Uphold</option><option value="reversed">Reverse after review</option></select></label>
           <label>Basis<select name="reason">
@@ -212,6 +213,7 @@
           <label><input type="checkbox" name="confirm" value="1" required> Confirm independent review</label>
           <button type="submit" class="btn secondary">Record appeal decision</button>
         </form>
+</details>
       @else <span class="subtle">{{ $item->decision_code??'No available action' }}</span> @endif
       </td></tr>
     @empty<tr><td colspan="6">No submitted appeals.</td></tr>@endforelse

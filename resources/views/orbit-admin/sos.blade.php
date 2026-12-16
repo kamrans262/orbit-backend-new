@@ -65,11 +65,13 @@
   @forelse($jobs as $job)
     <tr><td><code>{{ substr($job->id,0,8) }}…</code></td><td>{{ ucfirst($job->state) }}</td><td>{{ $job->attempts }}</td><td>{{ $job->next_attempt_at??'—' }}</td><td>{{ $job->last_error_code??'—' }}</td><td>
     @if($job->state==='failed' && auth()->guard('admin')->user()?->canPerform('safety.manage'))
-      <form method="post" action="{{ route('orbit.admin.safety.retry',['job'=>$job->id]) }}">@csrf
+      <details class="table-action"><summary>Retry delivery</summary>
+<form method="post" action="{{ route('orbit.admin.safety.retry',['job'=>$job->id]) }}">@csrf
         <input name="reason" placeholder="Operational reason (10+ characters)" required minlength="10" maxlength="500" aria-label="Retry reason">
         <label><input type="checkbox" name="confirm" value="1" required> Confirm</label>
         <button class="btn secondary" type="submit">Retry after eligibility check</button>
       </form>
+</details>
     @else <span class="subtle">No action</span> @endif
     </td></tr>
   @empty<tr><td colspan="6">No push delivery jobs.</td></tr>@endforelse

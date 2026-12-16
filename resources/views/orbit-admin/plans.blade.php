@@ -75,10 +75,12 @@
 @forelse($queue as $job)
 <tr><td><code>{{ substr($job->id,0,8) }}…</code></td><td>{{ $job->state }}</td><td>{{ $job->attempts }}</td><td>{{ $job->due_at }}</td><td>{{ $job->error_code??'—' }}</td><td>
 @if($job->state==='failed' && auth()->guard('admin')->user()?->canPerform('plans.manage'))
+<details class="table-action"><summary>Retry reminder</summary>
 <form method="post" action="{{ route('orbit.admin.plans.retry',['job'=>$job->id]) }}">@csrf
 <input name="reason" required minlength="10" maxlength="500" placeholder="Retry reason" aria-label="Retry reason">
 <label><input name="confirm" type="checkbox" value="1" required> Confirm</label>
 <button class="btn secondary" type="submit">Retry</button></form>
+</details>
 @else<span class="subtle">No action</span>@endif
 </td></tr>
 @empty<tr><td colspan="6">No reminder jobs.</td></tr>@endforelse
