@@ -180,6 +180,12 @@ Route::prefix('v1')->group(function (): void {
         // Encrypted per-device messaging: all payloads are ciphertext only.
         // No fake realtime, plaintext transport or universal Circle membership grant.
         Route::get('/messaging/capabilities',[MessagingController::class,'capabilities']);
+        $history=\App\Modules\Messaging\Http\Controllers\MessagingHistoryTransferController::class;
+        Route::get('/me/messaging/history-transfer/status',[$history,'status'])->middleware('throttle:orbit-route-20');
+        Route::post('/me/messaging/history-transfer',[$history,'upload'])->middleware('throttle:orbit-route-60');
+        Route::get('/me/messaging/history-transfer',[$history,'inbox'])->middleware('throttle:orbit-route-60');
+        Route::post('/me/messaging/history-transfer/{transfer}/ack',[$history,'acknowledge'])
+            ->whereUuid('transfer')->middleware('throttle:orbit-route-140');
         Route::get('/me/messaging/devices',[MessagingController::class,'myDevices']);
         Route::post('/me/messaging/keys',[MessagingController::class,'registerKeys'])
             ->middleware('throttle:orbit-route-12');

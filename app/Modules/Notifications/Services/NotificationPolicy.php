@@ -93,7 +93,8 @@ final class NotificationPolicy
     }
 
     public function targetAllowed(string $category, string $target, string $user,
-                                  ?string $context = null, ?string $type = null): bool
+                                  ?string $context = null, ?string $type = null,
+                                  bool $historicalInbox = false): bool
     {
         // Projection and delivery are not exempt from account suspension or
         // a pending deletion request, even if an old device session survives.
@@ -156,7 +157,9 @@ final class NotificationPolicy
             $hasEnvelope = DB::table('messaging_envelopes as e')
                 ->join('devices as d', 'd.id', '=', 'e.recipient_device_id')
                 ->where('e.message_id', $target)->where('d.user_id', $user)
-                ->whereNull('d.revoked_at')->exists();
+                // Only an already-issued account inbox notice may retain historical
+                // device delivery proof. Never grant media or message access.
+                ->when(!$historicalInbox,fn($q)=>$q->whereNull('d.revoked_at'))->exists();
             if (!$hasEnvelope) return false;
             $access = app(MessagingAccessPolicy::class);
             if ($conversation->kind === 'direct') {
@@ -259,6 +262,8 @@ final class NotificationPolicy
         if(!$this->categoryEnabled($user,(string)$notice->category,true)
             || !$this->canView($notice,$user))return false;
         if($notice->category!=='messages')return true;
+        if(!$this->targetAllowed((string)$notice->category,(string)$notice->target_id,$user,
+            $notice->context_id,(string)$notice->type))return false;
         $message=DB::table('messaging_messages')->where('id',$notice->target_id)->first();
         if(!$message)return false;
         $member=DB::table('messaging_members')
@@ -290,6 +295,6 @@ final class NotificationPolicy
         return $template && $template->enabled
             && $this->targetAllowed((string) $notice->category,
                 (string) $notice->target_id, $user, $notice->context_id,
-                (string) $notice->type);
+                (string) $notice->type, historicalInbox:true);
     }
 }

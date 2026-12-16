@@ -95,6 +95,43 @@ final class OrbitMessagingTest extends TestCase
             'envelopes'=>array_map(fn($d)=>$this->envelope($d),$devices),
         ];
     }
+    public function test_same_account_history_transfer_preserves_device_scope_and_redaction(): void
+    {
+        [$a,$ta,$da,$b,$tb,$db,$thread]=$this->setupDirect();
+        config(['orbit_messaging.history_transfer_enabled'=>true,'orbit_notifications.enabled'=>true]);
+        $id=$this->withToken($ta)->postJson('/api/v1/conversations/'.$thread.'/envelopes',
+            $this->payload([$da,$db]))->assertCreated()->json('data.id');
+        $noticeService=app(\App\Modules\Notifications\Services\NotificationService::class);
+        $noticeService->publish('message_history_test',$id,'messages','message.received',$id,[$b->id]);
+        $new=OrbitDevice::create(['user_id'=>$b->id,'device_public_id'=>(string)Str::uuid(),
+            'name'=>'New phone','platform'=>'ios','public_key'=>base64_encode(random_bytes(32)),
+            'trust_state'=>'trusted','attestation_state'=>'verified','approved_at'=>now()]);
+        $tn=app(TokenService::class)->issue($b,$new,null)['access_token'];
+        $path='/api/v1/me/messaging/history-transfer';
+        $body=['target_device_id'=>$new->id,'items'=>[['message_id'=>$id,
+            'ciphertext_b64'=>base64_encode(random_bytes(64)),'salt_b64'=>base64_encode(random_bytes(24)),
+            'nonce_b64'=>base64_encode(random_bytes(12)),'mac_b64'=>base64_encode(random_bytes(16))]]];
+        $this->withToken($ta)->postJson($path,$body)->assertForbidden();
+        $this->withToken($tn)->getJson('/api/v1/conversations/'.$thread.'/envelopes')->assertOk()->assertJsonCount(0,'data.items');
+        $this->withToken($tb)->postJson($path,$body)->assertOk()->assertJsonPath('data.accepted',1);
+        $this->withToken($tb)->postJson($path,$body)->assertOk()->assertJsonPath('data.accepted',1);
+        $this->assertDatabaseCount('messaging_history_transfers',1);
+        $this->withToken($ta)->getJson($path)->assertOk()->assertJsonCount(0,'data.items');
+        $this->withToken($tb)->getJson($path)->assertOk()->assertJsonCount(0,'data.items');
+        $packet=$this->withToken($tn)->getJson($path)->assertOk()
+            ->assertJsonPath('data.items.0.message_id',$id)->json('data.items.0.id');
+        $this->withToken($ta)->postJson($path.'/'.$packet.'/ack')->assertNotFound();
+        $this->withToken($tn)->postJson($path.'/'.$packet.'/ack')->assertOk()->assertJsonPath('data.acknowledged',true);
+        $this->withToken($tn)->getJson($path)->assertOk()->assertJsonCount(0,'data.items');
+        $this->assertDatabaseHas('messaging_history_transfers',['id'=>$packet,'ciphertext_b64'=>null]);
+        $db->update(['revoked_at'=>now(),'trust_state'=>'revoked']);
+        $this->withToken($tn)->getJson('/api/v1/me/notifications')->assertOk()->assertJsonPath('data.items.0.target_id',$id);
+        $this->withToken($ta)->deleteJson('/api/v1/conversations/'.$thread.'/messages/'.$id)->assertOk();
+        $this->assertDatabaseHas('messaging_redactions',['message_id'=>$id,'recipient_device_id'=>$new->id]);
+        $this->withToken($tn)->getJson('/api/v1/me/notifications')->assertOk()->assertJsonCount(0,'data.items');
+        $this->withToken($tn)->getJson($path)->assertOk()->assertJsonCount(0,'data.items');
+    }
+
     public function test_favorites_are_owner_scoped_persistent_and_never_grant_access(): void
     {
         [$a,$ta]=$this->person('Favorite A');
