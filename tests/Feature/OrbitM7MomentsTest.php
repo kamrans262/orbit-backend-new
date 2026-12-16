@@ -198,6 +198,62 @@ final class OrbitM7MomentsTest extends TestCase
         $this->assertEquals(1,DB::table('moment_recipients')->where('moment_id',$id)->where('context_id','friends')->count());
     }
 
+    public function test_backup_rewrap_is_same_account_only_and_never_restores_revoked_moment_access(): void
+    {
+        [$owner,$phone,$token]=$this->principal();
+        [$friend,$source,$friendToken]=$this->principal();
+        $ids=[$owner->id,$friend->id];sort($ids,SORT_STRING);
+        DB::table('friendships')->insert(['user_low_id'=>$ids[0],'user_high_id'=>$ids[1],'created_at'=>now()]);
+        $this->withToken($token)->patchJson('/api/v1/me/preferences/privacy',
+            ['moment_default_audience'=>'All Friends'])->assertOk();
+        $media=$this->readyPrivateMedia($owner,$phone);
+        $wrap=fn($variant)=>json_encode(['v'=>1,'owner'=>$owner->id,'transfer'=>(string)Str::uuid(),
+            'purpose'=>'moment','variant'=>$variant,'prefix'=>base64_encode(random_bytes(8)),'length'=>106,
+            'ephemeral'=>base64_encode(random_bytes(32)),'salt'=>base64_encode(random_bytes(24)),
+            'nonce'=>base64_encode(random_bytes(12)),'data'=>base64_encode(random_bytes(32)),
+            'mac'=>base64_encode(random_bytes(16))]);
+        $envelopes=array_map(fn($variant)=>['device_id'=>$source->id,'variant'=>$variant,
+            'key_version'=>'v1','algorithm'=>'x25519-hkdfsha256-aes256gcm-v1',
+            'wrapped_key_ciphertext'=>$wrap($variant)],['original','thumbnail']);
+        $this->withToken($token)->withHeader('Idempotency-Key',(string)Str::uuid())->postJson('/api/v1/media/'.$media.'/grants',
+            ['audience_kind'=>'accepted_friends','target_ids'=>[],'key_envelopes'=>$envelopes])->assertCreated();
+        $moment=$this->withToken($token)->withHeader('Idempotency-Key',(string)Str::uuid())->postJson('/api/v1/moments',
+            ['client_id'=>(string)Str::uuid(),'media_id'=>$media,'audience_kind'=>'accepted_friends','target_ids'=>[]])
+            ->assertCreated()->json('data.moment_id');
+        $path='/api/v1/me/backup';
+        $rows=$this->withToken($friendToken)->getJson($path.'/media-keys')->assertOk()->assertJsonCount(2,'data.items')->json('data.items');
+        $target=OrbitDevice::create(['user_id'=>$friend->id,'device_public_id'=>(string)Str::uuid(),
+            'name'=>'New phone','platform'=>'ios','public_key'=>base64_encode(random_bytes(32)),
+            'trust_state'=>'trusted','attestation_state'=>'verified','approved_at'=>now()]);
+        $newToken=app(TokenService::class)->issue($friend,$target,null)['access_token'];
+        $session=app(TokenService::class)->authenticate($newToken);
+        $backup=(string)Str::uuid();$ticket=bin2hex(random_bytes(32));
+        DB::table('orbit_backup_challenges')->insert(['id'=>(string)Str::uuid(),'user_id'=>$friend->id,
+            'session_id'=>$session->id,'device_id'=>$target->id,'source_device_id'=>$source->id,
+            'backup_id'=>$backup,'code_hash'=>str_repeat('a',64),'ticket_hash'=>hash_hmac('sha256','orbit-backup-v1|'.$ticket,(string)config('app.key')),
+            'expires_at'=>now()->addMinutes(5),'verified_at'=>now(),'restore_expires_at'=>now()->addMinutes(20),
+            'created_at'=>now(),'updated_at'=>now()]);
+        $source->update(['trust_state'=>'revoked','revoked_at'=>now()]);
+        $items=array_map(function($row){
+            $new=json_decode($row['wrapped_key_ciphertext'],true);
+            $new['data']=base64_encode(random_bytes(32));
+            return ['envelope_id'=>$row['envelope_id'],'wrap'=>json_encode($new)];
+        },$rows);
+        $body=['backup_id'=>$backup,'restore_ticket'=>$ticket,'items'=>$items];
+        $keyPath='/api/v1/media/'.$media.'/key-envelope?device_id='.$target->id.'&variant=thumbnail';
+        $this->withToken($newToken)->getJson($keyPath)->assertNotFound();
+        $this->withToken($token)->postJson($path.'/restore-media',$body)->assertForbidden();
+        $this->withToken($newToken)->postJson($path.'/restore-media',$body)->assertOk()->assertJsonPath('data.accepted',2);
+        $this->getJson($keyPath)->assertOk();
+        $before=DB::table('media_device_key_envelopes')->where('recipient_device_id',$target->id)->count();
+        $this->postJson($path.'/restore-media',$body)->assertOk()->assertJsonPath('data.accepted',2);
+        $this->assertSame($before,DB::table('media_device_key_envelopes')->where('recipient_device_id',$target->id)->count());
+        DB::table('blocks')->insert(['blocker_id'=>$owner->id,'blocked_id'=>$friend->id,'created_at'=>now()]);
+        $this->postJson($path.'/restore-media',$body)->assertOk()->assertJsonPath('data.accepted',0);
+        $this->getJson($keyPath)->assertNotFound();
+        $this->assertEquals(1,DB::table('moments')->where('id',$moment)->value('audience_revision'));
+    }
+
     public function test_everyone_public_keys_require_consent_and_remain_scoped_to_live_public_media(): void
     {
         [$owner,$device,$token]=$this->principal();
