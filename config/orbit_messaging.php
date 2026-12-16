@@ -20,8 +20,6 @@ return [
     'typing_http_enabled'=>true,
     'typing_cache_store'=>env('ORBIT_MESSAGING_TYPING_STORE',
         env('APP_ENV')==='testing' ? 'array' : 'orbit_ephemeral'),
-    // Same-account approved-device transfer is enabled by default; emergency override remains available.
-    'history_transfer_enabled'=>(bool)env('ORBIT_CHAT_HISTORY_TRANSFER_ENABLED',true),
     'max_envelope_bytes'=>32768,
     'max_header_bytes'=>4096,
     'max_message_devices'=>128,

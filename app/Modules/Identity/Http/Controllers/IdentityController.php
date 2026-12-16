@@ -183,10 +183,6 @@ final class IdentityController extends Controller
             return response()->json(['message' => 'An account already exists. Please log in instead.'], 409)
                 ->header('Cache-Control', 'no-store');
         }
-        if (is_array($result) && ($result['device_revoked'] ?? false)) {
-            return response()->json(['message'=>'Code verified, but this device was removed from your account. Use an approved device or contact support to recover access. Do not clear app data if you need your chat history.', 'error_code'=>'device_revoked'],403)
-                ->header('Cache-Control','no-store');
-        }
         if (!$result) return response()->json(['message' => 'Invalid or expired code.'], 422)->header('Cache-Control', 'no-store');
         return response()->json(['data' => $result])->header('Cache-Control', 'no-store');
     }

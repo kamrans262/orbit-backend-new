@@ -48,12 +48,8 @@ final class OtpService
         $useTwilioVerify = $channel === 'sms' && app(TwilioVerifyGateway::class)->enabled();
         $code = $useTwilioVerify ? null : (string) random_int(100000, 999999);
         $id = (string) Str::uuid7();
-        // Independent local email codes are purpose-bound. A reset/link request
-        // must not cancel a valid password-login challenge. Twilio Verify has
-        // a shared provider challenge, so retain its existing invalidation.
-        DB::table('otp_challenges')->where('recipient_hash', $digest)
-            ->when($channel === 'email',fn($q)=>$q->where('purpose',$purpose))
-            ->whereNull('consumed_at')->update(['consumed_at' => now()]);
+        // Invalidate older unconsumed codes for the same recipient.
+        DB::table('otp_challenges')->where('recipient_hash', $digest)->whereNull('consumed_at')->update(['consumed_at' => now()]);
         DB::table('otp_challenges')->insert([
             'id' => $id, 'channel' => $channel, 'recipient_hash' => $digest,
             'purpose' => $purpose,
@@ -214,9 +210,7 @@ final class OtpService
             $hasTrusted = OrbitDevice::query()->where('user_id', $user->id)->where('trust_state', 'trusted')
                 ->whereNull('revoked_at')->exists();
             $device = OrbitDevice::query()->where('user_id', $user->id)->where('device_public_id', $devicePublicId)->first();
-            // OTP is verified and consumed, but a revoked installation must
-            // not regain access or silently replace its encryption identity.
-            if ($device && $device->revoked_at) return ['device_revoked'=>true];
+            if ($device && $device->revoked_at) return null;
             if (!$device) {
                 $device = OrbitDevice::create([
                     'user_id' => $user->id, 'device_public_id' => $devicePublicId,

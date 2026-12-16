@@ -113,16 +113,6 @@ Artisan::command('orbit:messaging:prune', function () {
     $this->info('Expired opaque sender-key distribution packets purged: '.$groupCount);
 })->purpose('Purge expired encrypted messaging envelopes within retention bounds');
 Schedule::command('orbit:messaging:prune')->dailyAt('03:35')->withoutOverlapping();
-// Remove expired transfer ciphertext while retaining bounded redaction routing
-// metadata until the original message's own retention job removes it.
-Artisan::command('orbit:messaging:prune-history-transfer',function(){
-    if(!\Illuminate\Support\Facades\Schema::hasTable('messaging_history_transfers'))return;
-    $ids=\Illuminate\Support\Facades\DB::table('messaging_history_transfers')
-        ->whereNotNull('ciphertext_b64')->where('expires_at','<=',now())->limit(1000)->pluck('id');
-    \Illuminate\Support\Facades\DB::table('messaging_history_transfers')->whereIn('id',$ids)->update([
-        'ciphertext_b64'=>null,'salt_b64'=>null,'nonce_b64'=>null,'mac_b64'=>null,'updated_at'=>now()]);
-});
-Schedule::command('orbit:messaging:prune-history-transfer')->hourly()->withoutOverlapping();
 
 
 // M15: Plan changes and due reminders; no Firebase requirement.
