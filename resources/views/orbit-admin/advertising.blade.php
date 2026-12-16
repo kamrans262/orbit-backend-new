@@ -203,7 +203,7 @@
 </section>
   @endif
 <section class="panel">
-  <div class="panel-head"><div><h2>Campaign management</h2><p>Separate create, submit, approval and activation. Super Admins may approve their own campaigns. Active status never bypasses the verified sponsor, approved creative, schedule, domain or placement gates.</p></div></div>
+  <div class="panel-head"><div><h2>Campaign management</h2><p>Super Admins may approve campaigns directly from Draft, then activate or schedule them. Other administrators must submit drafts for independent review. Active status never bypasses the verified sponsor, approved creative, schedule, domain or placement gates.</p></div></div>
   @include('orbit-admin.partials.advertising-filters', ['area'=>$area])
 
   <div class="record-list">
@@ -222,15 +222,15 @@
         </dl>
         <div class="record-actions">
         @php
-          $states=['draft'=>['pending','archived'],'pending'=>['draft','approved','rejected','archived'],
-            'approved'=>['scheduled','active','archived'],'scheduled'=>['active','paused','completed','archived'],
-            'active'=>['paused','completed'],'paused'=>['scheduled','active','completed','archived'],
-            'rejected'=>['draft','archived'],'completed'=>['archived'],'archived'=>[]];
-          $allowed=array_filter($states[$campaign->status]??[],
+          $states=\App\Modules\Advertising\Services\AdvertisingPolicy::campaignNextStates($campaign->status,$canSelfApprove);
+          $allowed=array_filter($states,
             fn($next)=>($next!=='approved' || $campaign->created_by!==auth()->guard('admin')->id() || $canSelfApprove) && auth()->guard('admin')->user()?->canPerform(in_array($next,['approved','rejected'],true)?'advertising.review':'advertising.manage'));
         @endphp
         @if($allowed)
         <div class="record-action"><h4>Campaign status</h4>
+        @if($campaign->status==='draft' && $canSelfApprove)
+          <p class="record-note">As Super Admin, you can approve this draft directly. Activation is a separate confirmed action.</p>
+        @endif
         <form method="post" action="{{ route('orbit.admin.advertising.campaigns.transition',['campaign'=>$campaign->id]) }}">@csrf
           <input type="hidden" name="revision" value="{{ $campaign->revision }}">
           <label>Next state<select name="status">

@@ -411,25 +411,36 @@ final class OrbitM20AdvertisingTest extends TestCase
         $campaign=DB::table('ad_campaigns')->where('name','Self approval campaign')->first();
         $transition='/admin/advertising/campaigns/'.$campaign->id.'/transition';
         $this->post($transition,['revision'=>1,'status'=>'active']+$confirm)->assertStatus(409);
-        $this->post($transition,['revision'=>1,'status'=>'pending']+$confirm)->assertRedirect();
-        $campaignPage=$this->get('/admin/advertising/campaigns')->assertOk()->assertSee('<option value="approved">Approved</option>',false);
+        $campaignPage=$this->get('/admin/advertising/campaigns')->assertOk()
+            ->assertSee('<option value="approved">Approved</option>',false)
+            ->assertSee('As Super Admin, you can approve this draft directly.');
+        $this->post($transition,['revision'=>2,'status'=>'approved']+$confirm)->assertStatus(409);
+        // Direct approval still requires a verified sponsor and the approved creative revision.
+        DB::table('ad_sponsors')->where('id',$sponsor->id)->update(['status'=>'suspended']);
+        $this->post($transition,['revision'=>1,'status'=>'approved']+$confirm)->assertStatus(409);
+        DB::table('ad_sponsors')->where('id',$sponsor->id)->update(['status'=>'verified']);
+        DB::table('ad_creatives')->where('id',$creative->id)->update(['status'=>'pending']);
+        $this->post($transition,['revision'=>1,'status'=>'approved']+$confirm)->assertStatus(409);
+        DB::table('ad_creatives')->where('id',$creative->id)->update(['status'=>'approved']);
+        $this->assertDatabaseHas('ad_campaigns',['id'=>$campaign->id,'status'=>'draft','revision'=>1]);
         if ($dir=getenv('ORBIT_ADMIN_UI_FIXTURES')) {
             if (!is_dir($dir)) mkdir($dir,0700,true);
             file_put_contents($dir.'/populated-campaign.html',$campaignPage->getContent());
         }
-        $this->post($transition,['revision'=>2,'status'=>'approved']+$confirm)->assertRedirect();
+        $this->post($transition,['revision'=>1,'status'=>'approved']+$confirm)->assertRedirect();
         $this->assertDatabaseHas('ad_campaigns',[
             'id'=>$campaign->id,'status'=>'approved','created_by'=>$admin->id,'reviewed_by'=>$admin->id,
         ]);
-        $this->post($transition,['revision'=>3,'status'=>'active']+$confirm)->assertRedirect();
-        $this->assertDatabaseHas('ad_campaigns',['id'=>$campaign->id,'status'=>'active','revision'=>4]);
+        $this->get('/admin/advertising/campaigns')->assertOk()->assertSee('<option value="active">Active</option>',false);
+        $this->post($transition,['revision'=>2,'status'=>'active']+$confirm)->assertRedirect();
+        $this->assertDatabaseHas('ad_campaigns',['id'=>$campaign->id,'status'=>'active','revision'=>3]);
         // The role exception does not enable placements or bypass delivery policy.
         $this->assertDatabaseHas('ad_placements',['key'=>'home.promo','enabled'=>false]);
         foreach ([
             ['sponsor.transition','sponsor',$sponsor->id,'verified'],
             ['creative.review','creative',$creative->id,'approved:1'],
-            ['campaign.transition','campaign',$campaign->id,'approved:3'],
-            ['campaign.transition','campaign',$campaign->id,'active:4'],
+            ['campaign.transition','campaign',$campaign->id,'approved:2'],
+            ['campaign.transition','campaign',$campaign->id,'active:3'],
         ] as [$action,$type,$id,$state]) {
             $this->assertDatabaseHas('ad_admin_audits',[
                 'admin_id'=>$admin->id,'action'=>$action,'subject_type'=>$type,
@@ -589,6 +600,23 @@ final class OrbitM20AdvertisingTest extends TestCase
         $this->withToken($token)->postJson('/api/v1/ads/decisions',[
             'placement'=>'home.promo','request_id'=>(string)Str::uuid(),
         ])->assertExactJson(['data'=>null]);
+        // Neither the creator nor an independent non-Super Admin reviewer
+        // may skip the submission step.
+        $this->get('/admin/advertising/campaigns')->assertOk()
+            ->assertDontSee('<option value="approved">Approved</option>',false);
+        $this->post('/admin/advertising/campaigns/'.$campaign.'/transition',[
+            'revision'=>4,'status'=>'approved',
+            'reason'=>'Attempt direct approval of draft','confirm'=>'1',
+        ])->assertStatus(409);
+        $reviewer=$this->admin(['advertising.read','advertising.review']);
+        $this->be($reviewer,'admin');
+        $this->get('/admin/advertising/campaigns')->assertOk()
+            ->assertDontSee('<option value="approved">Approved</option>',false);
+        $this->post('/admin/advertising/campaigns/'.$campaign.'/transition',[
+            'revision'=>4,'status'=>'approved',
+            'reason'=>'Attempt direct independent approval','confirm'=>'1',
+        ])->assertStatus(409);
+        $this->be($manager,'admin');
         $this->post('/admin/advertising/campaigns/'.$campaign.'/transition',[
             'revision'=>4,'status'=>'pending',
             'reason'=>'Submit modified campaign for review','confirm'=>'1',
@@ -597,7 +625,6 @@ final class OrbitM20AdvertisingTest extends TestCase
             'revision'=>5,'status'=>'approved',
             'reason'=>'Cannot self approve own campaign','confirm'=>'1',
         ])->assertForbidden();
-        $reviewer=$this->admin(['advertising.read','advertising.review']);
         $this->be($reviewer,'admin');
         $this->post('/admin/advertising/campaigns/'.$campaign.'/transition',[
             'revision'=>5,'status'=>'approved',

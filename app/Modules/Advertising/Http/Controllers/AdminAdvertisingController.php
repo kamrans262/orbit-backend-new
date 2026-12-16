@@ -519,21 +519,12 @@ final class AdminAdvertisingController extends Controller
             $row=DB::table('ad_campaigns')->where('id',$campaign)->lockForUpdate()->first();
             abort_unless($row && (int)$row->revision===(int)$data['revision'],
                 409,'Stale campaign revision.');
-            $allowed=[
-                'draft'=>['pending','archived'],
-                'pending'=>['draft','approved','rejected','archived'],
-                'approved'=>['scheduled','active','archived'],
-                'scheduled'=>['active','paused','completed','archived'],
-                'active'=>['paused','completed'],
-                'paused'=>['scheduled','active','completed','archived'],
-                'rejected'=>['draft','archived'],
-                'completed'=>['archived'],
-                'archived'=>[],
-            ];
-            abort_unless(in_array($to,$allowed[$row->status]??[],true),409,
+            $canSelfApprove=$this->admin()->canPerform('*');
+            $allowed=AdvertisingPolicy::campaignNextStates($row->status,$canSelfApprove);
+            abort_unless(in_array($to,$allowed,true),409,
                 'Invalid campaign transition.');
             if ($to==='approved') abort_unless(
-                $row->created_by!==$this->admin()->id || $this->admin()->canPerform('*'),403,
+                $row->created_by!==$this->admin()->id || $canSelfApprove,403,
                 'Only a Super Admin may approve their own campaign.');
             if (in_array($to,['pending','approved','scheduled','active'],true)) {
                 $creative=DB::table('ad_creatives')->where('id',$row->creative_id)->first();

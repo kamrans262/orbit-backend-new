@@ -25,6 +25,23 @@ final class AdvertisingPolicy
         $this->sessions->assertSession($user, $device);
     }
 
+    // Shared state machine for the Admin controls and the locked transition.
+    // Only an active wildcard-permission Super Admin may skip submission.
+    public static function campaignNextStates(string $state, bool $canSelfApprove): array
+    {
+        return match ($state) {
+            'draft'=>$canSelfApprove ? ['approved','pending','archived'] : ['pending','archived'],
+            'pending'=>['draft','approved','rejected','archived'],
+            'approved'=>['scheduled','active','archived'],
+            'scheduled'=>['active','paused','completed','archived'],
+            'active'=>['paused','completed'],
+            'paused'=>['scheduled','active','completed','archived'],
+            'rejected'=>['draft','archived'],
+            'completed'=>['archived'],
+            default=>[],
+        };
+    }
+
     public function policyApproved(): bool
     {
         return config('orbit_advertising.retention_approved') === true
