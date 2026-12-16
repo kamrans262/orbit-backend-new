@@ -183,6 +183,10 @@ final class IdentityController extends Controller
             return response()->json(['message' => 'An account already exists. Please log in instead.'], 409)
                 ->header('Cache-Control', 'no-store');
         }
+        if (is_array($result) && ($result['device_reapproval_unavailable'] ?? false)) {
+            return response()->json(['message'=>'Code verified, but this removed device cannot be reapproved without another registered trusted device. Contact support if you cannot access one.', 'code'=>'device_reapproval_unavailable'],403)
+                ->header('Cache-Control','no-store');
+        }
         if (!$result) return response()->json(['message' => 'Invalid or expired code.'], 422)->header('Cache-Control', 'no-store');
         return response()->json(['data' => $result])->header('Cache-Control', 'no-store');
     }

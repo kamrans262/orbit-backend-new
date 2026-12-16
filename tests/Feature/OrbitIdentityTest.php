@@ -158,6 +158,62 @@ final class OrbitIdentityTest extends TestCase
         $this->withToken($second['access_token'])->getJson($status)->assertUnauthorized();
     }
 
+    public function test_removed_device_can_request_reapproval_only_after_valid_login_otp(): void
+    {
+        $first=$this->signIn();
+        $this->registerTrustedDevice($first);
+        $installation=(string)Str::uuid();
+        $old=$this->signIn('member@example.test',$installation);
+        $public=base64_encode(random_bytes(32));
+        $this->withToken($old['access_token'])->postJson('/api/v1/devices/register',['public_key'=>$public])->assertOk();
+        $path='/api/v1/me/devices/'.$old['device']['id'];
+        $this->withToken($first['access_token'])->postJson($path.'/approve')->assertOk();
+        $this->deleteJson($path)->assertOk();
+        $this->withToken($old['access_token'])->getJson('/api/v1/me')->assertUnauthorized();
+
+        $this->createdCode('member@example.test','472819','login');
+        $body=['channel'=>'email','purpose'=>'login','recipient'=>'member@example.test','code'=>'000000',
+            'device_public_id'=>$installation,'platform'=>'android','device_name'=>'Old phone'];
+        $this->postJson('/api/v1/auth/otp/verify',$body)->assertUnprocessable();
+        $this->assertDatabaseHas('devices',['id'=>$old['device']['id'],'trust_state'=>'revoked']);
+        $body['code']='472819';
+        $fresh=$this->postJson('/api/v1/auth/otp/verify',$body)->assertOk()
+            ->assertJsonPath('data.device_requires_approval',true)
+            ->assertJsonPath('data.device_requires_registration',false)->json('data');
+        $this->assertSame($old['device']['id'],$fresh['device']['id']);
+        $this->assertDatabaseCount('devices',2);
+        $this->assertDatabaseHas('devices',['id'=>$old['device']['id'],'trust_state'=>'pending','public_key'=>$public]);
+        $this->withToken($old['access_token'])->getJson('/api/v1/me')->assertUnauthorized();
+        $this->postJson('/api/v1/auth/refresh',['refresh_token'=>$old['refresh_token']])->assertUnauthorized();
+        $this->withToken($fresh['access_token'])->getJson('/api/v1/me')->assertForbidden();
+        $this->getJson('/api/v1/me/devices')->assertForbidden();
+        $this->postJson($path.'/approve')->assertForbidden();
+        $this->postJson('/api/v1/devices/recovery/request',['recipient'=>'member@example.test',
+            'password'=>'ExistingTestPassword123!'])->assertForbidden();
+        $this->postJson('/api/v1/devices/register',['public_key'=>base64_encode(random_bytes(32))])->assertConflict();
+        $this->postJson('/api/v1/devices/register',['public_key'=>$public])->assertOk()->assertJsonPath('data.trust_state','pending');
+        $this->withToken($first['access_token'])->postJson($path.'/approve')->assertOk();
+        $this->withToken($fresh['access_token'])->getJson('/api/v1/me')->assertOk();
+        $this->withToken($first['access_token'])->getJson('/api/v1/me')->assertOk();
+        $this->withToken($old['access_token'])->getJson('/api/v1/me')->assertUnauthorized();
+    }
+
+    public function test_removed_device_without_another_trusted_device_cannot_reopen_registration(): void
+    {
+        $old=$this->signIn();
+        $this->registerTrustedDevice($old);
+        OrbitUser::firstOrFail()->update(['password_hash'=>Hash::make('ExistingTestPassword123!')]);
+        $device=OrbitDevice::firstOrFail();
+        app(TokenService::class)->revokeDevice($device);
+        $this->createdCode('member@example.test','472819','login');
+        $this->postJson('/api/v1/auth/otp/verify',[
+            'channel'=>'email','purpose'=>'login','recipient'=>'member@example.test','code'=>'472819',
+            'device_public_id'=>$device->device_public_id,'platform'=>'android','device_name'=>'Old phone',
+        ])->assertForbidden()->assertJsonPath('code','device_reapproval_unavailable');
+        $this->assertDatabaseHas('devices',['id'=>$device->id,'trust_state'=>'revoked']);
+        $this->assertDatabaseCount('orbit_sessions',1);
+    }
+
     public function test_argon2id_enrollment_and_existing_bcrypt_account_upgrade(): void
     {
         $tokens = $this->signIn();

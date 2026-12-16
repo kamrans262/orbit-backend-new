@@ -209,8 +209,25 @@ final class OtpService
             }
             $hasTrusted = OrbitDevice::query()->where('user_id', $user->id)->where('trust_state', 'trusted')
                 ->whereNull('revoked_at')->exists();
-            $device = OrbitDevice::query()->where('user_id', $user->id)->where('device_public_id', $devicePublicId)->first();
-            if ($device && $device->revoked_at) return null;
+            $device = OrbitDevice::query()->where('user_id', $user->id)->where('device_public_id', $devicePublicId)->lockForUpdate()->first();
+            if ($device && ($device->revoked_at || $device->trust_state === 'revoked')) {
+                // A valid login OTP is not permission to trust a removed device.
+                // Only reopen registration for approval by another live trusted
+                // device. Preserve the existing public key and mailbox identity.
+                $approverExists = OrbitDevice::query()->where('user_id', $user->id)
+                    ->where('id', '!=', $device->id)->where('trust_state', 'trusted')
+                    ->whereNull('revoked_at')->whereNotNull('approved_at')
+                    ->whereNotNull('public_key')->exists();
+                if ($purpose !== 'login' || !$approverExists || $user->deletion_requested_at
+                    || !$device->public_key || $device->platform !== $platform) {
+                    return ['device_reapproval_unavailable' => true];
+                }
+                // Never revive sessions issued before the removal.
+                DB::table('orbit_sessions')->where('device_id',$device->id)
+                    ->whereNull('revoked_at')->update(['revoked_at'=>now()]);
+                $device->update(['trust_state'=>'pending','revoked_at'=>null,'approved_at'=>null]);
+                $tokens->event($user->id,$device->id,'device.reapproval_requested','verified_login_otp');
+            }
             if (!$device) {
                 $device = OrbitDevice::create([
                     'user_id' => $user->id, 'device_public_id' => $devicePublicId,
