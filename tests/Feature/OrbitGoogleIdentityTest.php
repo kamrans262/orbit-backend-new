@@ -25,7 +25,7 @@ final class OrbitGoogleIdentityTest extends TestCase {
                 parse_str($request['postBody'],$body);
                 $this->assertSame('google.com',$body['providerId']??null);
                 $this->assertNotEmpty($body['id_token']??null);
-                $this->assertSame('http://localhost',$request['requestUri']);
+                $this->assertSame('https://orbit-app-4cb36.firebaseapp.com',$request['requestUri']);
                 $this->assertTrue($request['returnSecureToken']);
                 return Http::response(['idToken'=>$this->exchangedFirebaseToken]);
             }
@@ -84,6 +84,14 @@ final class OrbitGoogleIdentityTest extends TestCase {
         $this->assertDatabaseCount('orbit_users',1);
         $this->assertDatabaseCount('orbit_sessions',1);
         Http::assertSentCount(4); // two certificate fetches, exchange, current account lookup.
+    }
+    public function test_android_exchange_accepts_valid_cached_google_token_but_requires_fresh_firebase_proof(): void {
+        $this->exchangedFirebaseToken=$this->proof();
+        $this->androidExchange($this->googleProof(['iat'=>time()-600]))->assertOk();
+        $this->exchangedFirebaseToken=$this->proof(['auth_time'=>time()-600]);
+        $this->androidExchange($this->googleProof())->assertUnauthorized();
+        $this->androidExchange($this->googleProof(['iat'=>time()-3700,'exp'=>time()-100]))->assertUnauthorized();
+        $this->assertDatabaseCount('orbit_sessions',1);
     }
     public function test_android_exchange_rejects_wrong_audience_and_ios_and_disabled_switch(): void {
         $this->exchangedFirebaseToken=$this->proof();
