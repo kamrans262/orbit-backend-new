@@ -24,19 +24,73 @@ final class FirebaseGoogleIdentity
         return $raw;
     }
 
-    private function certificates(): array
+    private function certificates(string $url=self::CERTS,string $cacheKey='orbit:google:firebase-certs:v1',int $timeout=5): array
     {
         try {
-            $cached=Cache::get('orbit:google:firebase-certs:v1');
+            $cached=Cache::get($cacheKey);
             if (is_array($cached)&&$cached!==[]) return $cached;
-            $response=Http::acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(5)->get(self::CERTS);
+            $response=Http::acceptJson()->withoutRedirecting()->connectTimeout(min(3,$timeout))->timeout($timeout)->get($url);
             if (!$response->successful()||!is_array($response->json())) $this->unavailable();
             $keys=$response->json();
             preg_match('/max-age=(\d+)/i',(string)$response->header('Cache-Control'),$age);
             $ttl=min(3600,max(0,(int)($age[1]??0)));
-            if ($ttl>0) Cache::put('orbit:google:firebase-certs:v1',$keys,$ttl);
+            if ($ttl>0) Cache::put($cacheKey,$keys,$ttl);
             return $keys;
         } catch (\Throwable) { $this->unavailable(); }
+    }
+
+    /** Android interactive Google proof. Exchange on the server, then apply
+     * exactly the existing Firebase account and replay checks. */
+    public function verifyAndroidGoogle(string $token): array
+    {
+        $apiKey=config('orbit_identity.google.api_key');
+        if (config('orbit_identity.google.enabled')!==true||
+            config('orbit_identity.google.android_server_exchange')!==true||
+            !is_string($apiKey)||$apiKey==='') $this->unavailable();
+        $parts=explode('.',$token);
+        if (count($parts)!==3||strlen($token)>12000) $this->invalid();
+        [$h,$p,$s]=$parts;
+        try {
+            $header=json_decode($this->decode($h),true,8,JSON_THROW_ON_ERROR);
+            $claims=json_decode($this->decode($p),true,16,JSON_THROW_ON_ERROR);
+            $signature=$this->decode($s);
+        } catch (\Throwable) { $this->invalid(); }
+        $now=time();
+        if (!is_array($header)||!is_array($claims)||($header['alg']??null)!=='RS256'||
+            !is_string($header['kid']??null)||!preg_match('/^[A-Za-z0-9_-]{1,128}$/D',$header['kid'])||
+            ($claims['aud']??null)!==config('orbit_identity.google.web_client_id')||
+            !in_array($claims['iss']??null,['accounts.google.com','https://accounts.google.com'],true)||
+            !is_int($claims['iat']??null)||$claims['iat']<$now-300||$claims['iat']>$now+10||
+            !is_int($claims['exp']??null)||$claims['exp']<=$now||$claims['exp']<=$claims['iat']||
+            $claims['exp']-$claims['iat']>7200||
+            !is_string($claims['sub']??null)||!preg_match('/^[0-9]{1,128}$/D',$claims['sub'])||
+            ($claims['email_verified']??null)!==true||!is_string($claims['email']??null)||
+            strlen($claims['email'])>190||!filter_var($claims['email'],FILTER_VALIDATE_EMAIL))
+            $this->invalid();
+        $keys=$this->certificates('https://www.googleapis.com/oauth2/v1/certs','orbit:google:oidc-certs:v1',3);
+        $cert=$keys[$header['kid']]??null;
+        if (!is_string($cert)||openssl_verify($h.'.'.$p,$signature,$cert,OPENSSL_ALGO_SHA256)!==1) $this->invalid();
+        // Hash the signed input rather than the potentially noncanonical signature encoding.
+        $replay='orbit:google:oidc-assertion:'.hash('sha256',$h.'.'.$p);
+        if (Cache::has($replay)) throw new HttpException(409,'Google verification was already used. Sign in again.');
+        try {
+            $response=Http::acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(5)
+                ->post('https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key='.rawurlencode($apiKey),[
+                    'postBody'=>http_build_query(['id_token'=>$token,'providerId'=>'google.com'],'','&',PHP_QUERY_RFC3986),
+                    'requestUri'=>'http://localhost',
+                    'returnSecureToken'=>true,
+                    'returnIdpCredential'=>false,
+                ]);
+        } catch (\Throwable) { $this->unavailable(); }
+        if ($response->status()===400||$response->status()===401) $this->invalid();
+        if (!$response->successful()) $this->unavailable();
+        $firebaseToken=$response->json('idToken');
+        if ($response->json('needConfirmation')===true||!is_string($firebaseToken)||$firebaseToken==='') $this->invalid();
+        $identity=$this->verify($firebaseToken);
+        if ($identity['subject']!==$claims['sub']||$identity['email']!==strtolower($claims['email'])) $this->invalid();
+        if (!Cache::add($replay,true,max(1,$claims['exp']-time())))
+            throw new HttpException(409,'Google verification was already used. Sign in again.');
+        return $identity;
     }
 
     public function verify(string $token): array
