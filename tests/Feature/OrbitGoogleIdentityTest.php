@@ -14,9 +14,21 @@ final class OrbitGoogleIdentityTest extends TestCase {
     use RefreshDatabase;
     private string $publicKey='';
     private array $providerAccount=[];
+    private string $googlePublicKey='';
+    private string $exchangedFirebaseToken='';
     protected function setUp(): void {
         parent::setUp();
         Http::fake(function($request){
+            if($request->url()==='https://www.googleapis.com/oauth2/v1/certs')
+                return Http::response(['google-test-key'=>$this->googlePublicKey],200,['Cache-Control'=>'max-age=300']);
+            if(str_starts_with($request->url(),'https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?')){
+                parse_str($request['postBody'],$body);
+                $this->assertSame('google.com',$body['providerId']??null);
+                $this->assertNotEmpty($body['id_token']??null);
+                $this->assertSame('http://localhost',$request['requestUri']);
+                $this->assertTrue($request['returnSecureToken']);
+                return Http::response(['idToken'=>$this->exchangedFirebaseToken]);
+            }
             if(str_starts_with($request->url(),'https://www.googleapis.com/robot/v1/metadata/x509/'))
                 return Http::response(['test-key'=>$this->publicKey],200,['Cache-Control'=>'max-age=300']);
             if(str_starts_with($request->url(),'https://identitytoolkit.googleapis.com/v1/accounts:lookup?'))
@@ -42,6 +54,57 @@ final class OrbitGoogleIdentityTest extends TestCase {
             'localId'=>'firebase-user','email'=>'test@gmail.com','emailVerified'=>true,
             'validSince'=>(string)($now-1),'providerUserInfo'=>[['providerId'=>'google.com','rawId'=>'123456789']]],$accountOverrides);
         return $message.'.'.$encode($signature);
+    }
+    private function googleProof(array $overrides=[]): string {
+        config(['orbit_identity.google.android_server_exchange'=>true,
+            'orbit_identity.google.web_client_id'=>'test-web-client']);
+        Cache::forget('orbit:google:oidc-certs:v1');
+        $key=openssl_pkey_new(['private_key_bits'=>2048,'private_key_type'=>OPENSSL_KEYTYPE_RSA]);
+        $this->googlePublicKey=openssl_pkey_get_details($key)['key'];
+        $now=time();
+        $claims=array_replace(['aud'=>'test-web-client','iss'=>'https://accounts.google.com',
+            'sub'=>'123456789','iat'=>$now,'exp'=>$now+3600,'email'=>'test@gmail.com','email_verified'=>true],$overrides);
+        $encode=fn($v)=>rtrim(strtr(base64_encode($v),'+/','-_'),'=');
+        $message=$encode(json_encode(['alg'=>'RS256','kid'=>'google-test-key'])).'.'.$encode(json_encode($claims));
+        openssl_sign($message,$signature,$key,OPENSSL_ALGO_SHA256);
+        return $message.'.'.$encode($signature);
+    }
+    private function androidExchange(string $proof,string $platform='android') {
+        return $this->postJson('/api/v1/auth/google',['id_token'=>$proof,'token_type'=>'google',
+            'device_public_id'=>(string)Str::uuid(),'platform'=>$platform,'device_name'=>'Test']);
+    }
+    public function test_android_exchange_preserves_identity_and_rejects_google_replay(): void {
+        $this->exchangedFirebaseToken=$this->proof();
+        $google=$this->googleProof();
+        $this->androidExchange($google)->assertOk()->assertJsonPath('data.device_requires_registration',true);
+        $this->assertDatabaseHas('user_identities',['provider'=>'google','provider_subject'=>'123456789']);
+        // Even if a replay could obtain a different fresh Firebase token, the Google assertion cannot issue a second session.
+        $this->exchangedFirebaseToken=$this->proof();
+        $this->androidExchange($google)->assertConflict();
+        $this->assertDatabaseCount('orbit_users',1);
+        $this->assertDatabaseCount('orbit_sessions',1);
+        Http::assertSentCount(4); // two certificate fetches, exchange, current account lookup.
+    }
+    public function test_android_exchange_rejects_wrong_audience_and_ios_and_disabled_switch(): void {
+        $this->exchangedFirebaseToken=$this->proof();
+        $this->androidExchange($this->googleProof(['aud'=>'other-client']))->assertUnauthorized();
+        $google=$this->googleProof();
+        $this->androidExchange($google,'ios')->assertUnprocessable();
+        config(['orbit_identity.google.android_server_exchange'=>false]);
+        $this->androidExchange($google)->assertStatus(503);
+        Http::assertNothingSent();
+        $this->assertDatabaseCount('orbit_sessions',0);
+    }
+    public function test_android_exchange_rejects_invalid_signature_and_mismatched_or_disabled_firebase_account(): void {
+        $this->exchangedFirebaseToken=$this->proof();
+        $google=$this->googleProof();
+        $parts=explode('.',$google);
+        $parts[2]=str_repeat('A',strlen($parts[2]));
+        $this->androidExchange(implode('.',$parts))->assertUnauthorized();
+        $this->androidExchange($this->googleProof(['sub'=>'987654321']))->assertUnauthorized();
+        $this->exchangedFirebaseToken=$this->proof([],['disabled'=>true]);
+        $this->androidExchange($this->googleProof())->assertUnauthorized();
+        $this->assertDatabaseCount('orbit_sessions',0);
     }
     private function login(string $proof,?string $device=null) {
         return $this->postJson('/api/v1/auth/google',['id_token'=>$proof,'device_public_id'=>$device??(string)Str::uuid(),
