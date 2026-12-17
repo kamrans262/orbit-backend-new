@@ -21,11 +21,15 @@ final class GoogleIdentityController extends Controller
     {
         $data=$request->validate([
             'id_token'=>['required','string','max:12000'],
+            'token_type'=>['sometimes','required',Rule::in(['firebase','google'])],
             'device_public_id'=>['required','uuid'],
             'platform'=>['required',Rule::in(['android','ios'])],
             'device_name'=>['required','string','min:1','max:80'],
         ]);
-        $google=$firebase->verify($data['id_token']);
+        $serverExchange=($data['token_type']??'firebase')==='google';
+        if ($serverExchange&&$data['platform']!=='android')
+            throw new HttpException(422,'Google server exchange is available for Android only.');
+        $google=$serverExchange?$firebase->verifyAndroidGoogle($data['id_token']):$firebase->verify($data['id_token']);
         try {
             $result=DB::transaction(function() use($google,$data,$tokens,$request) {
                 $identity=UserIdentity::where('provider','google')->where('provider_subject',$google['subject'])->first();
