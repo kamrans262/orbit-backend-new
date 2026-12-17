@@ -82,6 +82,7 @@ final class MomentFriendSyncController extends Controller
     public function pending(Request $r,MediaPolicy $mediaPolicy,MomentPolicy $momentPolicy): JsonResponse
     {
         $owner=$this->actor($r);
+        $sourceDevice=(string)$r->attributes->get('orbit_session')->device_id;
         $allFriends=$this->allFriendsAllowed($owner);
         $friends=DB::table('friendships')->where('user_low_id',$owner)->orWhere('user_high_id',$owner)
             ->get(['user_low_id','user_high_id'])->map(fn($f)=>$f->user_low_id===$owner?$f->user_high_id:$f->user_low_id);
@@ -98,6 +99,17 @@ final class MomentFriendSyncController extends Controller
                 ->where('purpose','moment')->where('state','ready')->whereNull('deleted_at')->first();
             if(!$media)continue;
             $variants=$this->variants($media);
+            // This device can repair only keys it can already unwrap. Do not
+            // assign impossible tasks to a newly approved owner phone.
+            $available=DB::table('media_device_key_envelopes as e')
+                ->join('media_audience_grants as g','g.id','=','e.grant_id')
+                ->where('e.media_id',$mediaId)->where('g.media_id',$mediaId)
+                ->where('e.recipient_device_id',$sourceDevice)
+                ->where('g.recipient_user_id',$owner)
+                ->whereNull('e.revoked_at')->whereNull('g.revoked_at')
+                ->where(fn($q)=>$q->whereNull('g.expires_at')->orWhere('g.expires_at','>',now()))
+                ->whereIn('e.variant',$variants)->distinct()->pluck('e.variant')->all();
+            if(array_diff($variants,$available)||!$mediaPolicy->canRead($media,$owner))continue;
             foreach($friends as $friend){
                 if(!$mediaPolicy->recipientEligible($owner,$friend,'accepted_friends',null))continue;
                 $devices=$this->devices($friend);
