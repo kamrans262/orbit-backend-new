@@ -102,6 +102,19 @@ final class OrbitM7MomentsTest extends TestCase
                 'audience_kind'=>'accepted_friends','target_ids'=>[],
             ])->assertCreated()->json('data.moment_id');
         $makeFriend($new);
+        // A trusted second owner device without original/thumbnail envelopes
+        // must not receive work it cannot complete; the publishing device can.
+        $secondOwner=OrbitDevice::create([
+            'user_id'=>$owner->id,'device_public_id'=>(string)Str::uuid(),
+            'name'=>'Second owner phone','platform'=>'android',
+            'public_key'=>base64_encode(random_bytes(32)),
+            'trust_state'=>'trusted','attestation_state'=>'verified','approved_at'=>now(),
+        ]);
+        $secondOwnerToken=app(TokenService::class)->issue($owner,$secondOwner,null)['access_token'];
+        $this->withToken($secondOwnerToken)->getJson('/api/v1/me/moments/friend-sync')
+            ->assertOk()->assertJsonCount(0,'data.items');
+        $this->withToken($token)->getJson('/api/v1/me/moments/friend-sync')
+            ->assertOk()->assertJsonPath('data.items.0.recipient_id',$new->id);
         $sync='/api/v1/moments/'.$id.'/friend-sync';
         $body=['recipient_id'=>$new->id,'revision'=>1,'key_envelopes'=>$envelopes($newDevice)];
         $this->withToken($newToken)->getJson('/api/v1/moments/rail')->assertOk()->assertJsonCount(0,'data.items');
