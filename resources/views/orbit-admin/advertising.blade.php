@@ -55,6 +55,11 @@
     <label>Legal name<input type="text" name="legal_name" maxlength="180" required></label>
     <label>Verified destination domain (hostname only)<input type="text" name="approved_domain" maxlength="190" required placeholder="sponsor.example"></label>
     <label>Confidential contact email (optional)<input type="email" name="contact" maxlength="190"></label>
+    <p class="record-note">Optional public business venue for sponsored Orbit Map pins. Never enter a customer's home or private location.</p>
+    <label>Venue address<input name="venue_address" maxlength="250" placeholder="Public business address"></label>
+    <label>Venue latitude<input name="venue_latitude" type="number" step="any" min="-90" max="90"></label>
+    <label>Venue longitude<input name="venue_longitude" type="number" step="any" min="-180" max="180"></label>
+    <label>Public opening hours<input name="venue_hours" maxlength="180"></label>
     <label>Reason<input type="text" name="reason" minlength="10" maxlength="500" required></label>
     <label><input type="checkbox" name="confirm" value="1" required> Confirm sponsor creation</label>
     <button type="submit" class="btn primary">Create Sponsor Draft</button>
@@ -74,6 +79,7 @@
           <div><dt>Legal name</dt><dd>{{ $sponsor->legal_name }}</dd></div>
           <div><dt>Verification</dt><dd>{{ ucfirst($sponsor->verification_status) }}</dd></div>
           <div class="wide"><dt>Approved domain</dt><dd>{{ $sponsor->approved_domain }}</dd></div>
+          @if($sponsor->venue_address)<div class="wide"><dt>Public venue</dt><dd>{{ $sponsor->venue_address }} @if($sponsor->venue_hours) · {{ $sponsor->venue_hours }} @endif</dd></div>@endif
         </dl>
         <div class="record-actions">
           @if(auth()->guard('admin')->user()?->canPerform('advertising.manage') && $sponsor->status!=='archived')
@@ -83,6 +89,11 @@
             <label>Legal name<input name="legal_name" required maxlength="180" value="{{ $sponsor->legal_name }}"></label>
             <label>Destination domain<input name="approved_domain" required maxlength="190" value="{{ $sponsor->approved_domain }}"></label>
             <label>Additional encrypted contact email (optional)<input type="email" name="contact" maxlength="190"></label>
+            <label>Public venue address<input name="venue_address" maxlength="250" value="{{ $sponsor->venue_address }}"></label>
+            <label>Venue latitude<input name="venue_latitude" type="number" step="any" min="-90" max="90" value="{{ $sponsor->venue_latitude }}"></label>
+            <label>Venue longitude<input name="venue_longitude" type="number" step="any" min="-180" max="180" value="{{ $sponsor->venue_longitude }}"></label>
+            <label>Opening hours<input name="venue_hours" maxlength="180" value="{{ $sponsor->venue_hours }}"></label>
+            <p class="record-note">Changing venue details resets independent sponsor verification.</p>
             <label>Reason<input name="reason" minlength="10" maxlength="500" required></label>
             <label><input type="checkbox" name="confirm" value="1" required> Confirm details update</label>
             <button class="btn secondary">Save Sponsor</button>
@@ -216,6 +227,9 @@
     <label>Priority (1–10)<input name="priority" type="number" min="1" max="10" value="5" required></label>
     <label><input type="checkbox" name="placements[]" value="home.promo"> Home promo slot</label>
     <label><input type="checkbox" name="placements[]" value="moments.promo"> Moments promo slot</label>
+    <label><input type="checkbox" name="placements[]" value="map.pin"> Sponsored Map pins (verified business venue required)</label>
+    <label><input type="checkbox" name="placements[]" value="person.panel"> Person panel bottom banner</label>
+    <label><input type="checkbox" name="placements[]" value="stories.interstitial"> Sponsored Story between stories</label>
     <label>Reason<input name="reason" required minlength="10" maxlength="500"></label>
     <label><input type="checkbox" name="confirm" value="1" required> Confirm draft creation</label>
     <button class="btn primary">Create Campaign Draft</button>
@@ -275,6 +289,9 @@
             <label>Priority<input name="priority" type="number" min="1" max="10" required value="{{ $campaign->priority }}"></label>
             <label><input type="checkbox" name="placements[]" value="home.promo" @checked(($campaignPlacements->get($campaign->id)??collect())->contains("placement_key","home.promo"))> Home promo</label>
             <label><input type="checkbox" name="placements[]" value="moments.promo" @checked(($campaignPlacements->get($campaign->id)??collect())->contains("placement_key","moments.promo"))> Moments promo</label>
+            <label><input type="checkbox" name="placements[]" value="map.pin" @checked(($campaignPlacements->get($campaign->id)??collect())->contains("placement_key","map.pin"))> Map pin</label>
+            <label><input type="checkbox" name="placements[]" value="person.panel" @checked(($campaignPlacements->get($campaign->id)??collect())->contains("placement_key","person.panel"))> Person panel</label>
+            <label><input type="checkbox" name="placements[]" value="stories.interstitial" @checked(($campaignPlacements->get($campaign->id)??collect())->contains("placement_key","stories.interstitial"))> Stories</label>
             <label>Reason<input name="reason" required minlength="10" maxlength="500"></label>
             <label><input type="checkbox" name="confirm" value="1" required> Invalidate approval and save new draft</label>
             <button class="btn secondary">Save Revised Campaign</button>
