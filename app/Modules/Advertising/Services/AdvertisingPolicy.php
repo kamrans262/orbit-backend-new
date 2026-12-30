@@ -93,14 +93,6 @@ final class AdvertisingPolicy
                     });
             })->exists();
         if ($active) return false;
-        // Legacy sandbox plus/lite never imply Gold or Family entitlements.
-        if (Schema::hasTable('billing_entitlements')) {
-            $adFree=DB::table('billing_entitlements')->where('user_id',$user)
-                ->whereIn('tier',['gold','family'])
-                ->whereIn('state',['active','grace'])
-                ->where('effective_until','>',now('UTC'))->exists();
-            if ($adFree) return false;
-        }
         return true;
     }
 
