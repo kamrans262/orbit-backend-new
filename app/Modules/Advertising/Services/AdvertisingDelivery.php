@@ -32,7 +32,7 @@ final class AdvertisingDelivery
     {
         $campaign=DB::table('ad_campaigns')->where('id',$d->campaign_id)->first();
         if (!$campaign || !( $eligible = $this->policy->eligible($campaign))) return null;
-        [, $creative]=$eligible;
+        [$sponsor, $creative]=$eligible;
         if ((int)$d->creative_revision !== (int)$creative->revision
             || now()->gte($d->expires_at) || $d->status !== 'issued') return null;
         $url=URL::temporarySignedRoute('orbit.api.ads.asset',
@@ -46,19 +46,26 @@ final class AdvertisingDelivery
                 'image_url'=>$url,'disclosure'=>'Sponsored',
             ],
             'cta'=>['destination_url'=>$creative->cta_url],
+            'sponsor'=>[
+                'name'=>$sponsor->display_name,
+                'venue_address'=>$sponsor->venue_address??null,
+                'venue_hours'=>$sponsor->venue_hours??null,
+            ],
+            'reason'=>'Sponsored placement in Orbit. No private location, friend profile or travel history was used.',
             'expires_at'=>$d->expires_at,
             'measurement_token'=>$this->token($d),
         ];
     }
 
-    public function decision(string $viewer, string $placement, string $requestId): ?array
+    public function decision(string $viewer, string $placement, string $requestId,
+        ?string $onlyCampaign=null): ?array
     {
         $this->policy->assertAvailable();
         if (!$this->policy->viewerAllowed($viewer)) return null;
         $slot=$this->policy->placement($placement);
         if (!$slot) return null;
         $digest=$this->policy->digest($viewer);
-        return DB::transaction(function () use ($digest,$placement,$slot,$requestId): ?array {
+        return DB::transaction(function () use ($digest,$placement,$slot,$requestId,$onlyCampaign): ?array {
             $previous=DB::table('ad_decisions')->where('viewer_digest',$digest)
                 ->where('placement_key',$placement)->where('request_id',$requestId)->first();
             if ($previous) {
@@ -67,7 +74,9 @@ final class AdvertisingDelivery
             }
             $candidates=DB::table('ad_campaigns as c')
                 ->join('ad_campaign_placements as cp','cp.campaign_id','=','c.id')
-                ->where('cp.placement_key',$placement)->whereIn('c.status',['active','scheduled'])
+                ->where('cp.placement_key',$placement)
+                ->when($onlyCampaign,fn($q)=>$q->where('c.id',$onlyCampaign))
+                ->whereIn('c.status',['active','scheduled'])
                 ->where('c.starts_at','<=',now())->where('c.ends_at','>',now())
                 ->select('c.*')->orderByDesc('c.priority')->orderBy('c.created_at')
                 ->limit(40)->get();
@@ -116,6 +125,49 @@ final class AdvertisingDelivery
             }
             return null;
         },3);
+    }
+
+    /**
+     * Sponsor-only map pins. Selection is based solely on the currently visible
+     * map viewport. No user's location, journey or social graph is provided
+     * to any advertiser, and Google cannot serve map pins.
+     */
+    public function mapPins(string $viewer,array $bounds): array
+    {
+        if (!$this->policy->viewerAllowed($viewer) || !$this->policy->placement('map.pin')
+            || !\Illuminate\Support\Facades\Schema::hasColumns('ad_sponsors',
+                ['venue_latitude','venue_longitude'])) return [];
+        if ($bounds['north']-$bounds['south']>5 || $bounds['east']-$bounds['west']>5) return [];
+        $ids=DB::table('ad_campaigns as c')
+            ->join('ad_campaign_placements as cp','cp.campaign_id','=','c.id')
+            ->join('ad_sponsors as sponsor','sponsor.id','=','c.sponsor_id')
+            ->where('cp.placement_key','map.pin')
+            ->whereBetween('sponsor.venue_latitude',[$bounds['south'],$bounds['north']])
+            ->whereBetween('sponsor.venue_longitude',[$bounds['west'],$bounds['east']])
+            ->whereNotNull('sponsor.venue_address')
+            ->whereIn('c.status',['active','scheduled'])
+            ->where('c.starts_at','<=',now('UTC'))->where('c.ends_at','>',now('UTC'))
+            ->orderByDesc('c.priority')->orderBy('c.created_at')->limit(30)
+            ->pluck('c.id');
+        $pins=[];
+        foreach ($ids as $id) {
+            $campaign=DB::table('ad_campaigns')->where('id',$id)->first();
+            if (!$campaign || !$this->policy->eligible($campaign)) continue;
+            $entry=$this->decision($viewer,'map.pin',(string)Str::uuid7(),$id);
+            if (!$entry) continue;
+            $sponsor=DB::table('ad_sponsors')->where('id',$campaign->sponsor_id)->first();
+            if (!$sponsor || $sponsor->venue_latitude===null ||
+                $sponsor->venue_longitude===null) continue;
+            $entry['map']=[
+                'latitude'=>(float)$sponsor->venue_latitude,
+                'longitude'=>(float)$sponsor->venue_longitude,
+                'address'=>$sponsor->venue_address,
+                'hours'=>$sponsor->venue_hours,
+            ];
+            $pins[]=$entry;
+            if (count($pins)>=min(3,(int)config('orbit_advertising.cadence.map_max_pins',3))) break;
+        }
+        return $pins;
     }
 
     public function record(string $viewer, string $id, string $event, string $eventId,
