@@ -207,6 +207,12 @@ final class BillingService{
             ->whereNull('s.replaced_by')->whereIn('s.state',['active','grace'])->where('s.starts_at','<=',now('UTC'))->where('s.ends_at','>',now('UTC'))
             ->groupBy('s.user_id')->select('s.user_id',DB::raw("MAX(CASE p.tier WHEN 'family' THEN 5 WHEN 'gold' THEN 4 WHEN 'plus' THEN 3 WHEN 'silver' THEN 2 ELSE 1 END) AS tier_rank"));
         $counts=DB::query()->fromSub($rank,'eligible_accounts')->select('tier_rank',DB::raw('COUNT(*) AS total'))->groupBy('tier_rank')->pluck('total','tier_rank');
+        // Preserve existing subscriber-count API for installations that
+        // still use only the original Lite/Plus sandbox mappings.
+        $newCatalog=DB::table('billing_products')->where('environment',BillingPolicy::ENV)
+            ->whereIn('tier',['silver','gold','family'])->exists();
+        if (!$newCatalog) return ['lite'=>(int)($counts[1]??0),
+            'plus'=>(int)($counts[3]??0)];
         return ['lite'=>(int)($counts[1]??0),'silver'=>(int)($counts[2]??0),
             'plus'=>(int)($counts[3]??0),'gold'=>(int)($counts[4]??0),
             'family'=>(int)($counts[5]??0)];
