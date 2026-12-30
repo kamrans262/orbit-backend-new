@@ -992,7 +992,7 @@ final class OrbitM20AdvertisingTest extends TestCase
         $this->assertSame(0,(int)DB::table('ad_daily_aggregates')->sum('impressions'));
     }
 
-    public function test_m26_active_sos_prevents_ads_for_initiator_and_trusted_responder(): void
+    public function test_all_authenticated_accounts_can_receive_ads_during_active_sos(): void
     {
         [$sponsor,$creative,$campaign]=$this->creativeReady();
         [$initiator,$device,$initiatorToken]=$this->member();
@@ -1011,10 +1011,12 @@ final class OrbitM20AdvertisingTest extends TestCase
         ]);
         foreach([$initiatorToken,$responderToken] as $token){
             $this->withToken($token)->getJson('/api/v1/ads/capabilities')
-                ->assertOk()->assertJsonPath('data.available',false);
-            $this->withToken($token)->postJson('/api/v1/ads/decisions',[
+                ->assertOk()->assertJsonPath('data.available',true);
+            $decision=$this->withToken($token)->postJson('/api/v1/ads/decisions',[
                 'placement'=>'home.promo','request_id'=>(string)Str::uuid(),
-            ])->assertOk()->assertExactJson(['data'=>null]);
+            ])->assertOk()->json('data');
+            $this->assertIsArray($decision);
+            $this->assertSame('home.promo',$decision['placement']);
         }
         DB::table('sos_incidents')->where('id',$id)->update([
             'status'=>'resolved','closed_at'=>now(),'updated_at'=>now(),
@@ -1023,7 +1025,7 @@ final class OrbitM20AdvertisingTest extends TestCase
             ->assertOk()->assertJsonPath('data.available',true);
     }
 
-    public function test_m26_only_verified_current_gold_or_family_entitlements_are_ad_free(): void
+    public function test_active_gold_account_can_receive_ads(): void
     {
         [$owner,$device,$token]=$this->member();
         DB::table('billing_entitlements')->insert([
@@ -1036,7 +1038,7 @@ final class OrbitM20AdvertisingTest extends TestCase
         DB::table('billing_entitlements')->where('user_id',$owner->id)
             ->update(['state'=>'active','effective_until'=>now()->addDay()]);
         $this->withToken($token)->getJson('/api/v1/ads/capabilities')
-            ->assertOk()->assertJsonPath('data.available',false);
+            ->assertOk()->assertJsonPath('data.available',true);
     }
 
 }
