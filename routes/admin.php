@@ -173,7 +173,7 @@ Route::prefix('admin')->name('orbit.admin.')->group(function (): void {
             ->name('advertising.campaigns.transition');
         Route::post('/advertising/placements/{placement}/control',
             [AdminAdvertisingController::class,'placementControl'])
-            ->whereIn('placement',['home.promo','moments.promo'])
+            ->whereIn('placement',config('orbit_advertising.slots',[]))
             ->middleware([RequireAdminPermission::class.':advertising.manage','throttle:8,1'])
             ->name('advertising.placements.control');
 
