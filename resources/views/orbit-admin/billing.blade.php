@@ -8,7 +8,7 @@
 @else
 <div class="admin-guidance">Sandbox processing {{ $enabled?'enabled':'disabled' }}. Store prices are authoritative; no charge, cancellation, refund or manual entitlement action is provided.</div>
 @if($area==='products')
-<section class="panel"><div class="panel-head"><div><h2>Plan catalog</h2><p>Free, Orbit Lite, Orbit Plus. Monthly store mappings; commercial benefits pending approval.</p></div></div>
+<section class="panel"><div class="panel-head"><div><h2>Plan catalog</h2><p>Free, Silver, Gold and Family. Store-managed monthly sandbox products; no live payments or unsupported paid features.</p></div></div>
 <div class="admin-kv">@foreach($catalogs as $catalog)<div class="kv"><small>{{ ucfirst($catalog['provider']) }}</small><strong>{{ $catalog['purchase_enabled']?'Sandbox available':'Unavailable' }}</strong></div>@endforeach</div>
 <div class="table-scroll"><table><thead><tr><th>PLAN</th><th>PROVIDER</th><th>PRODUCT</th><th>BASE PLAN</th><th>STATE</th><th>REVISION</th></tr></thead><tbody>
 @forelse($products as $product)<tr><td>{{ ucfirst($product->tier) }}</td><td>{{ $product->provider }}</td><td>{{ $product->product_id }}</td><td>{{ $product->base_plan_id?:'—' }}</td><td>{{ $product->enabled?'Enabled':'Disabled' }}</td><td>{{ $product->revision }}</td></tr>
@@ -23,7 +23,7 @@
 @if(auth()->guard('admin')->user()?->canPerform('billing.manage'))
 <section class="panel"><div class="panel-head"><h2>Add sandbox product</h2></div><form method="post" action="{{ route('orbit.admin.billing.products.save') }}">@csrf
 <input type="hidden" name="revision" value="0"><input type="hidden" name="enabled" value="0">
-<label>Plan<select name="tier"><option value="lite">Orbit Lite</option><option value="plus">Orbit Plus</option></select></label>
+<label>Plan<select name="tier"><option value="silver">Silver</option><option value="gold">Gold</option><option value="family">Family</option></select></label>
 <label>Provider<select name="provider"><option value="apple">Apple</option><option value="google">Google Play</option></select></label>
 <label>Product ID<input name="product_id" maxlength="150" required></label><label>Google base plan (blank for Apple)<input name="base_plan_id" maxlength="100"></label>
 <label>Reason<input name="reason" minlength="10" maxlength="500" required></label><label><input type="checkbox" name="confirm" value="1" required> Confirm mapping</label><button class="btn primary">Add Product</button></form></section>
