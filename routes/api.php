@@ -84,6 +84,8 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('throttle:orbit-route-20');
         Route::post('/ads/decisions',[AdvertisingController::class,'decide'])
             ->middleware('throttle:orbit-route-30');
+        Route::get('/ads/map-pins',[AdvertisingController::class,'mapPins'])
+            ->middleware('throttle:orbit-route-20');
         Route::post('/ads/measurements',[AdvertisingController::class,'measure'])
             ->middleware('throttle:orbit-route-60');
         Route::get('/ads/creatives/{creative}/asset',[AdvertisingController::class,'asset'])
