@@ -921,4 +921,122 @@ final class OrbitM20AdvertisingTest extends TestCase
             'reason'=>'Never advertise on private messages','confirm'=>'1',
         ])->assertSessionHasErrors();
     }
+    public function test_m26_five_placements_remain_off_until_individually_approved(): void
+    {
+        [$owner,$device,$token]=$this->member();
+        foreach (['home.promo','map.pin','person.panel',
+            'moments.promo','stories.interstitial'] as $key) {
+            $this->assertDatabaseHas('ad_placements',['key'=>$key,'enabled'=>0]);
+            $this->assertFalse($this->withToken($token)
+                ->getJson('/api/v1/ads/capabilities')
+                ->assertOk()->json('data.placements')[$key]);
+        }
+        $this->assertSame(3,(int)config('orbit_advertising.cadence.map_max_pins'));
+        $this->assertSame(4,(int)config('orbit_advertising.cadence.moments_every'));
+        $this->assertSame(8,(int)config('orbit_advertising.cadence.stories_max_per_day'));
+        $this->assertFalse((bool)config('orbit_advertising.google_fallback_enabled'));
+        $this->assertFalse((bool)config('orbit_advertising.rewarded_video_enabled'));
+    }
+
+    public function test_m26_sponsored_map_uses_only_public_viewport_and_requires_approved_venue(): void
+    {
+        [$sponsor,$creative,$campaign]=$this->creativeReady();
+        [$owner,$device,$token]=$this->member();
+        DB::table('ad_placements')->where('key','map.pin')->update([
+            'enabled'=>true,'daily_decision_cap'=>8,'daily_impression_cap'=>8,
+        ]);
+        DB::table('ad_campaign_placements')->insert([
+            'campaign_id'=>$campaign,'placement_key'=>'map.pin','created_at'=>now(),
+        ]);
+        DB::table('ad_sponsors')->where('id',$sponsor)->update([
+            'venue_address'=>'10 Sample Street, Example City',
+            'venue_latitude'=>30.2045000,'venue_longitude'=>71.4567000,
+            'venue_hours'=>'9 AM to 5 PM',
+        ]);
+        $uri='/api/v1/ads/map-pins?south=30.1&north=30.3&west=71.4&east=71.5';
+        $pins=$this->withToken($token)->getJson($uri)
+            ->assertOk()->json('data.pins');
+        $this->assertCount(1,$pins);
+        $this->assertSame('map.pin',$pins[0]['placement']);
+        $this->assertSame('10 Sample Street, Example City',$pins[0]['map']['address']);
+        $this->assertSame(30.2045,$pins[0]['map']['latitude']);
+        $this->assertArrayNotHasKey('user_id',$pins[0]);
+        $this->assertArrayNotHasKey('viewer_location',$pins[0]);
+        $this->withToken($token)->getJson(
+            '/api/v1/ads/map-pins?south=40&north=41&west=80&east=81')
+            ->assertOk()->assertJsonCount(0,'data.pins');
+        $this->withToken($token)->getJson(
+            '/api/v1/ads/map-pins?south=-90&north=90&west=-180&east=180')
+            ->assertOk()->assertJsonCount(0,'data.pins');
+    }
+
+    public function test_m26_signed_hide_blocks_campaign_without_inventing_impressions(): void
+    {
+        [$sponsor,$creative,$campaign]=$this->creativeReady();
+        [$owner,$device,$token]=$this->member();
+        $decision=$this->withToken($token)->postJson('/api/v1/ads/decisions',[
+            'placement'=>'home.promo','request_id'=>(string)Str::uuid(),
+        ])->assertOk()->json('data');
+        $this->withToken($token)->postJson('/api/v1/ads/measurements',[
+            'decision_id'=>$decision['decision_id'],'event_type'=>'hide',
+            'client_event_id'=>(string)Str::uuid(),
+            'measurement_token'=>$decision['measurement_token'],
+        ])->assertOk()->assertJsonPath('data.accepted',true);
+        $this->assertDatabaseHas('ad_viewer_suppressions',[
+            'campaign_id'=>$campaign,'action'=>'hide',
+        ]);
+        $this->withToken($token)->postJson('/api/v1/ads/decisions',[
+            'placement'=>'home.promo','request_id'=>(string)Str::uuid(),
+        ])->assertOk()->assertExactJson(['data'=>null]);
+        $this->assertSame(0,(int)DB::table('ad_daily_aggregates')->sum('clicks'));
+        $this->assertSame(0,(int)DB::table('ad_daily_aggregates')->sum('impressions'));
+    }
+
+    public function test_m26_active_sos_prevents_ads_for_initiator_and_trusted_responder(): void
+    {
+        [$sponsor,$creative,$campaign]=$this->creativeReady();
+        [$initiator,$device,$initiatorToken]=$this->member();
+        [$responder,$device2,$responderToken]=$this->member();
+        $id=(string)Str::uuid();
+        DB::table('sos_incidents')->insert([
+            'id'=>$id,'initiator_id'=>$initiator->id,
+            'client_id'=>(string)Str::uuid(),
+            'request_hash'=>str_repeat('b',64),'status'=>'active',
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        DB::table('sos_recipients')->insert([
+            'id'=>(string)Str::uuid(),'incident_id'=>$id,
+            'user_id'=>$responder->id,'source'=>'trusted',
+            'state'=>'pending','created_at'=>now(),'updated_at'=>now(),
+        ]);
+        foreach([$initiatorToken,$responderToken] as $token){
+            $this->withToken($token)->getJson('/api/v1/ads/capabilities')
+                ->assertOk()->assertJsonPath('data.available',false);
+            $this->withToken($token)->postJson('/api/v1/ads/decisions',[
+                'placement'=>'home.promo','request_id'=>(string)Str::uuid(),
+            ])->assertOk()->assertExactJson(['data'=>null]);
+        }
+        DB::table('sos_incidents')->where('id',$id)->update([
+            'status'=>'resolved','closed_at'=>now(),'updated_at'=>now(),
+        ]);
+        $this->withToken($initiatorToken)->getJson('/api/v1/ads/capabilities')
+            ->assertOk()->assertJsonPath('data.available',true);
+    }
+
+    public function test_m26_only_verified_current_gold_or_family_entitlements_are_ad_free(): void
+    {
+        [$owner,$device,$token]=$this->member();
+        DB::table('billing_entitlements')->insert([
+            'id'=>(string)Str::uuid(),'user_id'=>$owner->id,
+            'environment'=>'sandbox','tier'=>'gold','state'=>'expired',
+            'effective_until'=>now()->subDay(),'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $this->withToken($token)->getJson('/api/v1/ads/capabilities')
+            ->assertOk()->assertJsonPath('data.available',true);
+        DB::table('billing_entitlements')->where('user_id',$owner->id)
+            ->update(['state'=>'active','effective_until'=>now()->addDay()]);
+        $this->withToken($token)->getJson('/api/v1/ads/capabilities')
+            ->assertOk()->assertJsonPath('data.available',false);
+    }
+
 }
