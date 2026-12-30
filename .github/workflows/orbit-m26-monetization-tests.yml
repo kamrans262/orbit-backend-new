@@ -1,0 +1,63 @@
+name: Orbit M26 Monetization Spec Backend Verification
+on:
+  push:
+    branches: [feature/m26-monetization-spec-2026-12-30]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  monetization:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MARIADB_ROOT_PASSWORD: rootpass
+          MARIADB_DATABASE: orbit_ci
+          MARIADB_USER: orbit_ci
+          MARIADB_PASSWORD: orbit_ci_pass
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      APP_ENV: testing
+      APP_DEBUG: true
+      APP_KEY: base64:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: orbit_ci
+      DB_USERNAME: orbit_ci
+      DB_PASSWORD: orbit_ci_pass
+      SESSION_DRIVER: array
+      CACHE_STORE: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, dom, fileinfo, pdo_mysql, openssl, sodium, gd
+          tools: composer:v2
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - name: PHP lint and new M26 additive migration
+        run: |
+          find app/Modules/Advertising app/Modules/Billing -name '*.php' -print0 | xargs -0 -n1 php -l
+          php -l config/orbit_advertising.php
+          php -l database/migrations/2026_12_30_000001_expand_m20_ad_placements.php
+          php -l tests/Feature/OrbitM20AdvertisingTest.php
+          php -l routes/api.php
+          php artisan migrate --force
+          php artisan route:list --path=api/v1/ads
+      - name: M19 and M20 focused domain, Admin and privacy regression
+        run: |
+          php artisan test --compact tests/Feature/OrbitM19BillingTest.php tests/Feature/OrbitM20AdvertisingTest.php
+      - name: Safety and Circle permissions unaffected
+        run: |
+          php artisan test --compact tests/Feature/OrbitM16SosSafetyTest.php tests/Feature/OrbitM5CirclesTest.php
