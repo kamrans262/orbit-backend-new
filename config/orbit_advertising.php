@@ -4,7 +4,17 @@
 // default OFF until source documents, placement policy and privacy approval.
 return [
     'enabled' => (bool) env('ORBIT_M20_ADVERTISING_ENABLED', false),
-    'slots' => ['home.promo', 'moments.promo'],
+    // Five client-specified placements. All are disabled in the DB until reviewed.
+    'slots' => ['home.promo', 'map.pin', 'person.panel', 'moments.promo', 'stories.interstitial'],
+    'cadence' => [
+        'home_per_open' => 1, 'map_max_pins' => 3, 'person_per_open' => 1,
+        'moments_every' => 4, 'stories_every' => 2, 'stories_max_per_day' => 8,
+        'story_image_seconds' => 6, 'story_video_seconds' => 15,
+    ],
+    'google_fallback_enabled' => false, // Requires provider IDs, consent and acceptance.
+    'rewarded_video_enabled' => false, // Requires separate Google/Unity approval.
+    'excluded_screens' => ['chat','sos','check_in','sign_up','settings','notifications','widgets'],
+    'home_safety_suppression' => true,
     'asset_max_bytes' => 4 * 1024 * 1024,
     'image_mimes' => ['image/jpeg', 'image/png', 'image/webp'],
     'max_width' => 2400,
