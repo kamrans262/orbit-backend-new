@@ -53,6 +53,11 @@ final class AdvertisingErasureService
                 })->delete();
             $decisions=DB::table('ad_decisions')->where('viewer_digest',$digest)->delete();
             $frequency=DB::table('ad_frequency_windows')->where('viewer_digest',$digest)->delete();
+            // M26 privacy: hide/report preferences also carry a pseudonymous
+            // viewer digest and MUST be removed on account erasure.
+            if (Schema::hasTable('ad_viewer_suppressions')) {
+                DB::table('ad_viewer_suppressions')->where('viewer_digest',$digest)->delete();
+            }
             return [
                 'decisions'=>$decisions,
                 'measurement_events'=>$events,
