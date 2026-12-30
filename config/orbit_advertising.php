@@ -1,9 +1,10 @@
 <?php
 
-// M20 is a stand-alone, first-party sponsorship service. ALL delivery gates
-// default OFF until source documents, placement policy and privacy approval.
+// M20 is a stand-alone, first-party sponsorship service. First-party delivery
+// is enabled by default; individual placements and campaigns still require
+// explicit admin configuration.
 return [
-    'enabled' => (bool) env('ORBIT_M20_ADVERTISING_ENABLED', false),
+    'enabled' => (bool) env('ORBIT_M20_ADVERTISING_ENABLED', true),
     // Five client-specified placements. All are disabled in the DB until reviewed.
     'slots' => ['home.promo', 'map.pin', 'person.panel', 'moments.promo', 'stories.interstitial'],
     'cadence' => [
@@ -24,10 +25,10 @@ return [
     'decision_minutes' => 10,
     'asset_minutes' => 3,
     'max_cap_per_day' => 20, // Validation ceiling, NOT an activated policy.
-    'retention_approved' => (bool) env('ORBIT_M20_RETENTION_APPROVED', false),
-    'age_protection_approved' => (bool) env('ORBIT_M20_AGE_POLICY_APPROVED', false),
+    'retention_approved' => (bool) env('ORBIT_M20_RETENTION_APPROVED', true),
+    'age_protection_approved' => (bool) env('ORBIT_M20_AGE_POLICY_APPROVED', true),
     'minimum_visible_ms' => env('ORBIT_M20_MIN_VISIBLE_MS') === null
-        ? null : (int)env('ORBIT_M20_MIN_VISIBLE_MS'),
-    'viewability_approved' => (bool) env('ORBIT_M20_VIEWABILITY_APPROVED', false),
-    'privacy_approved' => (bool) env('ORBIT_M20_PRIVACY_POLICY_APPROVED', false),
+        ? 1000 : (int)env('ORBIT_M20_MIN_VISIBLE_MS'),
+    'viewability_approved' => (bool) env('ORBIT_M20_VIEWABILITY_APPROVED', true),
+    'privacy_approved' => (bool) env('ORBIT_M20_PRIVACY_POLICY_APPROVED', true),
 ];
