@@ -54,6 +54,7 @@ final class AdvertisingDelivery
     public function decision(string $viewer, string $placement, string $requestId): ?array
     {
         $this->policy->assertAvailable();
+        if (!$this->policy->viewerAllowed($viewer)) return null;
         $slot=$this->policy->placement($placement);
         if (!$slot) return null;
         $digest=$this->policy->digest($viewer);
@@ -72,6 +73,11 @@ final class AdvertisingDelivery
                 ->limit(40)->get();
             foreach ($candidates as $campaign) {
                 if (!$this->policy->eligible($campaign)) continue;
+                // Respect explicit hide/report decisions across retries and sessions.
+                if (\Illuminate\Support\Facades\Schema::hasTable('ad_viewer_suppressions')
+                    && DB::table('ad_viewer_suppressions')->where('viewer_digest',$digest)
+                        ->where('campaign_id',$campaign->id)
+                        ->where('until_at','>',now('UTC'))->exists()) continue;
                 $day=now('UTC')->format('Y-m-d');
                 DB::table('ad_frequency_windows')->insertOrIgnore([
                     'id'=>(string)Str::uuid7(),
@@ -116,6 +122,7 @@ final class AdvertisingDelivery
         string $token, ?int $visibleMs): array
     {
         $this->policy->assertAvailable();
+        abort_unless($this->policy->viewerAllowed($viewer),404,'Decision unavailable.');
         return DB::transaction(function () use ($viewer,$id,$event,$eventId,$token,$visibleMs): array {
             $d=DB::table('ad_decisions')->where('id',$id)->lockForUpdate()->first();
             abort_unless($d && hash_equals($d->viewer_digest,$this->policy->digest($viewer))
@@ -134,7 +141,7 @@ final class AdvertisingDelivery
                 // The threshold is policy-gated until product approval.
                 abort_unless($visibleMs!==null && $visibleMs >= (int)config('orbit_advertising.minimum_visible_ms'),422,
                     'Viewability evidence insufficient.');
-            } else {
+            } elseif ($event==='click') {
                 abort_unless($d->impression_at!==null,422,'Click requires a verified impression.');
             }
             $slot=$this->policy->placement($d->placement_key);
@@ -153,20 +160,33 @@ final class AdvertisingDelivery
                 'event_type'=>$event,'client_event_id'=>$eventId,
                 'accepted_at'=>now('UTC'),'proof_digest'=>hash('sha256',$token),
             ]);
-            DB::table('ad_decisions')->where('id',$id)->update([
-                $event==='impression'?'impression_at':'click_at'=>now('UTC'),
-            ]);
+            if ($event==='impression' || $event==='click') {
+                DB::table('ad_decisions')->where('id',$id)->update([
+                    $event==='impression'?'impression_at':'click_at'=>now('UTC'),
+                ]);
+            }
+            if (in_array($event,['hide','report'],true)
+                && \Illuminate\Support\Facades\Schema::hasTable('ad_viewer_suppressions')) {
+                DB::table('ad_viewer_suppressions')->updateOrInsert([
+                    'viewer_digest'=>$d->viewer_digest,'campaign_id'=>$d->campaign_id,
+                ],[
+                    'action'=>$event,'until_at'=>now('UTC')->addDays(30),
+                    'created_at'=>now('UTC'),
+                ]);
+            }
             if ($event==='impression') DB::table('ad_frequency_windows')->where('id',$window->id)
                 ->update(['impressions'=>$window->impressions+1]);
-            DB::table('ad_daily_aggregates')->insertOrIgnore([
-                'campaign_id'=>$d->campaign_id,'placement_key'=>$d->placement_key,
-                'day_utc'=>now('UTC')->toDateString(),
-                'impressions'=>0,'clicks'=>0,'updated_at'=>now('UTC'),
-            ]);
-            DB::table('ad_daily_aggregates')->where('campaign_id',$d->campaign_id)
-                ->where('placement_key',$d->placement_key)
-                ->where('day_utc',now('UTC')->toDateString())
-                ->increment($event==='impression'?'impressions':'clicks',1,['updated_at'=>now('UTC')]);
+            if ($event==='impression' || $event==='click') {
+                DB::table('ad_daily_aggregates')->insertOrIgnore([
+                    'campaign_id'=>$d->campaign_id,'placement_key'=>$d->placement_key,
+                    'day_utc'=>now('UTC')->toDateString(),
+                    'impressions'=>0,'clicks'=>0,'updated_at'=>now('UTC'),
+                ]);
+                DB::table('ad_daily_aggregates')->where('campaign_id',$d->campaign_id)
+                    ->where('placement_key',$d->placement_key)
+                    ->where('day_utc',now('UTC')->toDateString())
+                    ->increment($event==='impression'?'impressions':'clicks',1,['updated_at'=>now('UTC')]);
+            }
             return ['accepted'=>true,'deduplicated'=>false];
         },3);
     }
@@ -174,6 +194,7 @@ final class AdvertisingDelivery
     public function authorizeAsset(string $viewer, string $creative, string $decision): object
     {
         $this->policy->assertAvailable();
+        abort_unless($this->policy->viewerAllowed($viewer),404,'Asset unavailable.');
         $d=DB::table('ad_decisions')->where('id',$decision)->first();
         abort_unless($d && hash_equals($d->viewer_digest,$this->policy->digest($viewer))
             && now()->lt($d->expires_at) && $this->policy->placement($d->placement_key),
