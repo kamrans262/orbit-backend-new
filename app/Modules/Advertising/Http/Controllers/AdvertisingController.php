@@ -35,12 +35,16 @@ final class AdvertisingController extends Controller
 
     public function capabilities(Request $r): JsonResponse
     {
-        $this->user($r);
+        $viewer=$this->user($r);
+        $canSee=$this->policy->viewerAllowed($viewer);
         $slots=[];
         foreach (config('orbit_advertising.slots',[]) as $key)
-            $slots[$key]=$this->policy->placement($key)!==null;
+            $slots[$key]=$canSee && $this->policy->placement($key)!==null;
         return $this->reply([
-            'available'=>$this->policy->available(),
+            'available'=>$canSee,
+            'cadence'=>config('orbit_advertising.cadence',[]),
+            'fallback_available'=>false, // Provider setup and consent remain gated.
+            'rewarded_available'=>false,
             'placements'=>$slots,
             'measurement_mode'=>'signed_receipt',
             // Client must count genuine foreground exposure using the exact
@@ -67,7 +71,7 @@ final class AdvertisingController extends Controller
         $user=$this->user($r);
         $input=$r->validate([
             'decision_id'=>['required','uuid'],
-            'event_type'=>['required',Rule::in(['impression','click'])],
+            'event_type'=>['required',Rule::in(['impression','click','skip','hide','report'])],
             'client_event_id'=>['required','uuid'],
             'measurement_token'=>['required','string','max:400'],
             'evidence'=>['sometimes','array:visible_duration_ms'],
@@ -76,6 +80,24 @@ final class AdvertisingController extends Controller
         return $this->reply($this->delivery->record($user,$input['decision_id'],
             $input['event_type'],$input['client_event_id'],$input['measurement_token'],
             $input['evidence']['visible_duration_ms']??null));
+    }
+
+    /**
+     * Public business coordinates only. The request is the visible MAP bounds,
+     * never the viewer's GPS position or their movement history.
+     */
+    public function mapPins(Request $r): JsonResponse
+    {
+        $viewer=$this->user($r);
+        $data=$r->validate([
+            'south'=>['required','numeric','between:-90,90'],
+            'north'=>['required','numeric','between:-90,90'],
+            'west'=>['required','numeric','between:-180,180'],
+            'east'=>['required','numeric','between:-180,180'],
+        ]);
+        abort_unless($data['south']<$data['north'] && $data['west']<$data['east'],
+            422,'Invalid map bounds.');
+        return $this->reply(['pins'=>$this->delivery->mapPins($viewer,$data)]);
     }
 
     public function asset(Request $r, string $creative)
