@@ -51,7 +51,7 @@ final class AdvertisingDelivery
                 'venue_address'=>$sponsor->venue_address??null,
                 'venue_hours'=>$sponsor->venue_hours??null,
             ],
-            'reason'=>'Sponsored placement in Orbit. No private location, friend profile or travel history was used.',
+            'reason'=>'Sponsored placement in Orbit. No private user or journey data is used.',
             'expires_at'=>$d->expires_at,
             'measurement_token'=>$this->token($d),
         ];
