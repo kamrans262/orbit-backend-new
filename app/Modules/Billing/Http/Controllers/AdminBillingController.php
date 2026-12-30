@@ -41,7 +41,7 @@ final class AdminBillingController{
     }
     public function save(Request $r){
         abort_unless($this->policy->installed(),503);
-        $d=$r->validate(['id'=>'nullable|uuid','revision'=>'required|integer|min:0','tier'=>'required|in:lite,plus','provider'=>'required|in:apple,google',
+        $d=$r->validate(['id'=>'nullable|uuid','revision'=>'required|integer|min:0','tier'=>'required|in:lite,plus,silver,gold,family','provider'=>'required|in:apple,google',
             'product_id'=>'required|string|max:150|regex:/^[A-Za-z0-9._-]+$/D','base_plan_id'=>'nullable|string|max:100|regex:/^[a-z0-9-]+$/D',
             'enabled'=>'required|boolean','reason'=>'required|string|min:10|max:500','confirm'=>'accepted']);
         $base=$d['base_plan_id']??'';
