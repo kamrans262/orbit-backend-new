@@ -15,6 +15,17 @@ final class BillingService{
         abort_unless(OrbitUser::whereKey($owner)->where('status','active')->whereNull('deletion_requested_at')->lockForUpdate()->first(),403,'Account unavailable.');
     }
     private function uuid():string{return (string)Str::uuid7();}
+    private function tierRank(string $tier):int{
+        return match($tier){
+            'family'=>5,'gold'=>4,'plus'=>3,'silver'=>2,'lite'=>1,default=>0,
+        };
+    }
+    private function verifiedCapabilities(?string $tier):array{
+        return array_replace(BillingPolicy::BENEFITS,[
+            // Only store-verified, effective Gold or Family may suppress ads.
+            'ad_free'=>in_array($tier,['gold','family'],true),
+        ]);
+    }
     private function eligible(object $row):bool{
         return in_array($row->state,['active','grace'],true)&&$row->starts_at!==null&&$row->ends_at!==null
             &&now('UTC')->gte($row->starts_at)&&now('UTC')->lt($row->ends_at);
@@ -44,7 +55,7 @@ final class BillingService{
     private function recompute(string $owner):array{
         $rows=$this->query('billing_subscriptions')->where('user_id',$owner)->join('billing_products as p','p.id','=','billing_subscriptions.product_id')
             ->select('billing_subscriptions.*','p.tier')->get();
-        $eligible=$rows->filter(fn($r)=>$this->eligible($r))->sortByDesc(fn($r)=>($r->tier==='plus'?2:1))->values();
+        $eligible=$rows->filter(fn($r)=>$this->eligible($r))->sortByDesc(fn($r)=>$this->tierRank($r->tier))->values();
         // Stable tie-break within the same tier.
         $winner=$eligible->isEmpty()?null:$eligible->where('tier',$eligible[0]->tier)->sortByDesc('ends_at')->first();
         // Unresolved subscriptions block fresh checkout even if a later
@@ -67,7 +78,7 @@ final class BillingService{
             $values+['id'=>$old?->id??$this->uuid(),'revision'=>$rev,'created_at'=>$old?->created_at??now(),'updated_at'=>now()]);
         return ['environment'=>BillingPolicy::ENV,'tier'=>$tier,'state'=>$state,'effective_until'=>$winner?CarbonImmutable::parse($winner->ends_at,'UTC')->toIso8601String():null,
             'auto_renew'=>$selected?->auto_renew===null?null:(bool)$selected->auto_renew,'revision'=>$rev,
-            'verified_at'=>$selected?CarbonImmutable::parse($selected->verified_at,'UTC')->toIso8601String():null,'management_providers'=>$management,'capabilities'=>BillingPolicy::BENEFITS];
+            'verified_at'=>$selected?CarbonImmutable::parse($selected->verified_at,'UTC')->toIso8601String():null,'management_providers'=>$management,'capabilities'=>$this->verifiedCapabilities($winner?->tier)];
     }
     public function context(string $owner,array $input):array{
         abort_unless($this->policy->enabled()&&$this->provider()->ready($input['provider']),503,'Billing unavailable.');
@@ -194,9 +205,11 @@ final class BillingService{
             ->join('orbit_users as u','u.id','=','s.user_id')
             ->where('s.environment',BillingPolicy::ENV)->where('u.status','active')->whereNull('u.deletion_requested_at')
             ->whereNull('s.replaced_by')->whereIn('s.state',['active','grace'])->where('s.starts_at','<=',now('UTC'))->where('s.ends_at','>',now('UTC'))
-            ->groupBy('s.user_id')->select('s.user_id',DB::raw("MAX(CASE WHEN p.tier = 'plus' THEN 2 ELSE 1 END) AS tier_rank"));
+            ->groupBy('s.user_id')->select('s.user_id',DB::raw("MAX(CASE p.tier WHEN 'family' THEN 5 WHEN 'gold' THEN 4 WHEN 'plus' THEN 3 WHEN 'silver' THEN 2 ELSE 1 END) AS tier_rank"));
         $counts=DB::query()->fromSub($rank,'eligible_accounts')->select('tier_rank',DB::raw('COUNT(*) AS total'))->groupBy('tier_rank')->pluck('total','tier_rank');
-        return ['lite'=>(int)($counts[1]??0),'plus'=>(int)($counts[2]??0)];
+        return ['lite'=>(int)($counts[1]??0),'silver'=>(int)($counts[2]??0),
+            'plus'=>(int)($counts[3]??0),'gold'=>(int)($counts[4]??0),
+            'family'=>(int)($counts[5]??0)];
     }
     public function work(int $limit=20):array{
         $stats=['processed'=>0,'retry'=>0,'review'=>0,'reconciled'=>0];
