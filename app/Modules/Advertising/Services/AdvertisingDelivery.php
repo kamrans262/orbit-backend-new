@@ -135,8 +135,8 @@ final class AdvertisingDelivery
     public function mapPins(string $viewer,array $bounds): array
     {
         if (!$this->policy->viewerAllowed($viewer) || !$this->policy->placement('map.pin')
-            || !\Illuminate\Support\Facades\Schema::hasColumns('ad_sponsors',
-                ['venue_latitude','venue_longitude'])) return [];
+            || (!\Illuminate\Support\Facades\Schema::hasColumn('ad_sponsors','venue_latitude')
+             || !\Illuminate\Support\Facades\Schema::hasColumn('ad_sponsors','venue_longitude'))) return [];
         if ($bounds['north']-$bounds['south']>5 || $bounds['east']-$bounds['west']>5) return [];
         $ids=DB::table('ad_campaigns as c')
             ->join('ad_campaign_placements as cp','cp.campaign_id','=','c.id')
