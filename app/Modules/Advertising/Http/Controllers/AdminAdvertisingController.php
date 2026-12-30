@@ -191,6 +191,10 @@ final class AdminAdvertisingController extends Controller
             'legal_name'=>['required','string','min:2','max:180'],
             'approved_domain'=>['required','string','max:190'],
             'contact'=>['nullable','email','max:190'],
+            'venue_address'=>['nullable','required_with:venue_latitude,venue_longitude','string','max:250'],
+            'venue_latitude'=>['nullable','required_with:venue_longitude,venue_address','numeric','between:-90,90'],
+            'venue_longitude'=>['nullable','required_with:venue_latitude,venue_address','numeric','between:-180,180'],
+            'venue_hours'=>['nullable','string','max:180'],
         ]);
         $domain=$this->checkDomain($data['approved_domain']);
         DB::transaction(function () use($data,$domain): void {
@@ -198,6 +202,10 @@ final class AdminAdvertisingController extends Controller
             DB::table('ad_sponsors')->insert([
                 'id'=>$id,'display_name'=>$data['display_name'],
                 'legal_name'=>$data['legal_name'],'approved_domain'=>$domain,
+                'venue_address'=>$data['venue_address']??null,
+                'venue_latitude'=>$data['venue_latitude']??null,
+                'venue_longitude'=>$data['venue_longitude']??null,
+                'venue_hours'=>$data['venue_hours']??null,
                 'status'=>'draft','verification_status'=>'pending',
                 'created_by'=>$this->admin()->id,
                 'created_at'=>now('UTC'),'updated_at'=>now('UTC'),
@@ -221,15 +229,28 @@ final class AdminAdvertisingController extends Controller
             'legal_name'=>['required','string','min:2','max:180'],
             'approved_domain'=>['required','string','max:190'],
             'contact'=>['nullable','email','max:190'],
+            'venue_address'=>['nullable','required_with:venue_latitude,venue_longitude','string','max:250'],
+            'venue_latitude'=>['nullable','required_with:venue_longitude,venue_address','numeric','between:-90,90'],
+            'venue_longitude'=>['nullable','required_with:venue_latitude,venue_address','numeric','between:-180,180'],
+            'venue_hours'=>['nullable','string','max:180'],
         ]);
         $domain=$this->checkDomain($data['approved_domain']);
         DB::transaction(function () use($sponsor,$data,$domain):void {
             $row=DB::table('ad_sponsors')->where('id',$sponsor)->lockForUpdate()->first();
             abort_unless($row && $row->status!=='archived',409);
-            $changeDomain=$row->approved_domain!==$domain;
+            // Editing a sponsored map venue requires fresh verification.
+            $changeDomain=$row->approved_domain!==$domain ||
+                ($row->venue_address??null)!==($data['venue_address']??null) ||
+                (float)($row->venue_latitude??0)!==(float)($data['venue_latitude']??0) ||
+                (float)($row->venue_longitude??0)!==(float)($data['venue_longitude']??0) ||
+                ($row->venue_hours??null)!==($data['venue_hours']??null);
             DB::table('ad_sponsors')->where('id',$sponsor)->update([
                 'display_name'=>$data['display_name'],
                 'legal_name'=>$data['legal_name'],'approved_domain'=>$domain,
+                'venue_address'=>$data['venue_address']??null,
+                'venue_latitude'=>$data['venue_latitude']??null,
+                'venue_longitude'=>$data['venue_longitude']??null,
+                'venue_hours'=>$data['venue_hours']??null,
                 'status'=>$changeDomain?'draft':$row->status,
                 'verification_status'=>$changeDomain?'pending':$row->verification_status,
                 'verified_by'=>$changeDomain?null:$row->verified_by,
