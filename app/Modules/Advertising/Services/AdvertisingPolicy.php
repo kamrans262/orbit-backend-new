@@ -66,6 +66,44 @@ final class AdvertisingPolicy
             && $this->policyApproved();
     }
 
+    /**
+     * Every advertisement decision rechecks subscription and emergency state.
+     * All members of an SOS Circle, its trusted responders and its initiator
+     * must remain free of advertising until the incident closes.
+     */
+    public function viewerAllowed(string $user): bool
+    {
+        if (!$this->available()) return false;
+        if (!Schema::hasTable('sos_incidents') || !Schema::hasTable('sos_recipients')
+            || !Schema::hasTable('circle_members')) return false;
+        $active=DB::table('sos_incidents as incident')
+            ->where('incident.status','active')
+            ->where(function ($q) use ($user): void {
+                $q->where('incident.initiator_id',$user)
+                    ->orWhereExists(function ($recipient) use ($user): void {
+                        $recipient->selectRaw('1')->from('sos_recipients as responder')
+                            ->whereColumn('responder.incident_id','incident.id')
+                            ->where('responder.user_id',$user);
+                    })
+                    ->orWhereExists(function ($member) use ($user): void {
+                        $member->selectRaw('1')->from('circle_members as member')
+                            ->whereColumn('member.circle_id','incident.circle_id')
+                            ->where('member.user_id',$user)
+                            ->whereNull('member.removed_at');
+                    });
+            })->exists();
+        if ($active) return false;
+        // Legacy sandbox plus/lite never imply Gold or Family entitlements.
+        if (Schema::hasTable('billing_entitlements')) {
+            $adFree=DB::table('billing_entitlements')->where('user_id',$user)
+                ->whereIn('tier',['gold','family'])
+                ->whereIn('state',['active','grace'])
+                ->where('effective_until','>',now('UTC'))->exists();
+            if ($adFree) return false;
+        }
+        return true;
+    }
+
     public function assertAvailable(): void
     {
         abort_unless($this->available(), 503, 'Advertisements unavailable.');
