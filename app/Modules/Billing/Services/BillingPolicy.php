@@ -4,8 +4,19 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\DB;
 final class BillingPolicy{
     public const ENV='sandbox';
-    public const BENEFITS=['ad_free'=>false,'activity_days'=>30,'moment_days'=>7,
-        'enhanced_sos'=>false,'advanced_visibility'=>false,'premium_themes'=>false];
+    public const BENEFITS=[
+        'ad_free'=>false,
+        'activity_days'=>1,
+        'moment_days'=>7,
+        'daily_moment_limit'=>2,
+        'rewarded_moments_per_day'=>3,
+        'driving_insights'=>false,
+        'weekly_drive_report'=>false,
+        'family_seats'=>1,
+        'enhanced_sos'=>false,
+        'advanced_visibility'=>false,
+        'premium_themes'=>false,
+    ];
     public function installed():bool{return Schema::hasTable('billing_products')&&Schema::hasTable('billing_entitlements');}
     public function key():string{
         $key=base64_decode((string)config('orbit_billing.binding_key'),true);
