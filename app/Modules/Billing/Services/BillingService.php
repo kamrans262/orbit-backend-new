@@ -17,13 +17,21 @@ final class BillingService{
     private function uuid():string{return (string)Str::uuid7();}
     private function tierRank(string $tier):int{
         return match($tier){
-            'family'=>5,'gold'=>4,'plus'=>3,'silver'=>2,'lite'=>1,default=>0,
+            'family'=>5,'gold','plus'=>4,'silver','lite'=>2,default=>0,
         };
     }
     private function verifiedCapabilities(?string $tier):array{
+        $silver=in_array($tier,['silver','lite','gold','plus','family'],true);
+        $gold=in_array($tier,['gold','plus','family'],true);
+        $family=$tier==='family';
         return array_replace(BillingPolicy::BENEFITS,[
-            // Only store-verified, effective Gold or Family may suppress ads.
-            'ad_free'=>in_array($tier,['gold','family'],true),
+            'ad_free'=>$gold,
+            'activity_days'=>$silver?30:1,
+            'daily_moment_limit'=>$silver?null:2,
+            'rewarded_moments_per_day'=>$silver?0:3,
+            'driving_insights'=>$silver,
+            'weekly_drive_report'=>$gold,
+            'family_seats'=>$family?6:1,
         ]);
     }
     private function eligible(object $row):bool{
@@ -35,7 +43,7 @@ final class BillingService{
         $rows=$this->policy->installed()?$this->query('billing_products')->where('provider',$provider)->orderBy('tier')->get():collect();
         return ['environment'=>BillingPolicy::ENV,'revision'=>(int)($rows->max('revision')??0),'purchase_enabled'=>$ready&&$rows->contains(fn($r)=>(bool)$r->enabled),
             'provider'=>$provider,'products'=>$rows->map(fn($r)=>['id'=>$r->id,'tier'=>$r->tier,'product_id'=>$r->product_id,'base_plan_id'=>$r->base_plan_id?:null,'interval'=>$r->interval,
-                'available'=>$ready&&(bool)$r->enabled,'capabilities'=>BillingPolicy::BENEFITS])->values()->all(),
+                'available'=>$ready&&(bool)$r->enabled,'capabilities'=>$this->verifiedCapabilities($r->tier)])->values()->all(),
             'production_enabled'=>false];
     }
     /** Recompute under owner row lock on both reads and writes. Expiry needs no
