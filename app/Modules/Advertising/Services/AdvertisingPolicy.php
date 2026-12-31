@@ -91,8 +91,8 @@ final class AdvertisingPolicy
             })->exists();
         if ($active) return false;
 
-        if (app(\\App\\Modules\\Billing\\Services\\BillingPolicy::class)->enabled()) {
-            $entitlement=app(\\App\\Modules\\Billing\\Services\\BillingService::class)->entitlement($user);
+        if (app(\App\Modules\Billing\Services\BillingPolicy::class)->enabled()) {
+            $entitlement=app(\App\Modules\Billing\Services\BillingService::class)->entitlement($user);
             if (($entitlement['capabilities']['ad_free']??false)===true) return false;
         }
         return true;
