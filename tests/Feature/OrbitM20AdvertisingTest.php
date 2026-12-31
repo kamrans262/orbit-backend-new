@@ -1026,17 +1026,29 @@ final class OrbitM20AdvertisingTest extends TestCase
     public function test_verified_gold_account_is_ad_free(): void
     {
         [$owner,$device,$token]=$this->member();
-        DB::table('billing_entitlements')->insert([
-            'id'=>(string)Str::uuid(),'user_id'=>$owner->id,
-            'environment'=>'sandbox','tier'=>'gold','state'=>'expired',
-            'effective_until'=>now()->subDay(),'created_at'=>now(),'updated_at'=>now(),
+        config([
+            'orbit_billing.sandbox_enabled'=>true,
+            'orbit_billing.binding_key'=>base64_encode(str_repeat('G',32)),
+        ]);
+        $product=(string)Str::uuid();
+        DB::table('billing_products')->insert([
+            'id'=>$product,'tier'=>'gold','provider'=>'google','environment'=>'sandbox',
+            'product_id'=>'orbit.gold.monthly','base_plan_id'=>'monthly','interval'=>'month',
+            'enabled'=>true,'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        DB::table('billing_subscriptions')->insert([
+            'id'=>(string)Str::uuid(),'user_id'=>$owner->id,'product_id'=>$product,
+            'provider'=>'google','environment'=>'sandbox','lineage_hash'=>str_repeat('a',64),
+            'reference_cipher'=>'sandbox-proof','state'=>'active','starts_at'=>now()->subDay(),
+            'ends_at'=>now()->addDay(),'auto_renew'=>true,'ack_state'=>'acknowledged',
+            'verified_at'=>now(),'next_check_at'=>now()->addDay(),'revision'=>1,
+            'created_at'=>now(),'updated_at'=>now(),
         ]);
         $this->withToken($token)->getJson('/api/v1/ads/capabilities')
-            ->assertOk()->assertJsonPath('data.available',true);
-        DB::table('billing_entitlements')->where('user_id',$owner->id)
-            ->update(['state'=>'active','effective_until'=>now()->addDay()]);
+            ->assertOk()->assertJsonPath('data.available',false);
+        DB::table('billing_subscriptions')->where('user_id',$owner->id)
+            ->update(['ends_at'=>now()->subMinute()]);
         $this->withToken($token)->getJson('/api/v1/ads/capabilities')
             ->assertOk()->assertJsonPath('data.available',true);
-    }
 
 }
