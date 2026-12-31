@@ -95,7 +95,11 @@ final class OrbitM19BillingTest extends TestCase{
         [$u,$token]=$this->principal();$this->mapping();$this->mapping('plus','apple');
         $this->evidence($u,'google-token');$this->evidence($u,'apple-original','plus','apple');
         $this->verify($token,'google-token')->assertOk();
-        $this->verify($token,'apple-original',['provider'=>'apple'])->assertOk()->assertJsonPath('data.entitlement.tier','plus')->assertJsonPath('data.entitlement.capabilities.ad_free',false);
+        $this->verify($token,'apple-original',['provider'=>'apple'])->assertOk()
+            ->assertJsonPath('data.entitlement.tier','plus')
+            ->assertJsonPath('data.entitlement.capabilities.ad_free',true)
+            ->assertJsonPath('data.entitlement.capabilities.weekly_drive_report',true)
+            ->assertJsonPath('data.entitlement.capabilities.activity_days',30);
         $this->evidence($u,'apple-original','plus','apple',['state'=>'revoked']);
         $this->verify($token,'apple-original',['provider'=>'apple'])->assertOk()->assertJsonPath('data.entitlement.tier','lite');
         $this->travel(35)->days();
