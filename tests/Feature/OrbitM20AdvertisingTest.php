@@ -992,7 +992,7 @@ final class OrbitM20AdvertisingTest extends TestCase
         $this->assertSame(0,(int)DB::table('ad_daily_aggregates')->sum('impressions'));
     }
 
-    public function test_all_authenticated_accounts_can_receive_ads_during_active_sos(): void
+    public function test_active_sos_suppresses_ads_for_initiator_and_trusted_responder(): void
     {
         [$sponsor,$creative,$campaign]=$this->creativeReady();
         [$initiator,$device,$initiatorToken]=$this->member();
@@ -1011,12 +1011,10 @@ final class OrbitM20AdvertisingTest extends TestCase
         ]);
         foreach([$initiatorToken,$responderToken] as $token){
             $this->withToken($token)->getJson('/api/v1/ads/capabilities')
-                ->assertOk()->assertJsonPath('data.available',true);
-            $decision=$this->withToken($token)->postJson('/api/v1/ads/decisions',[
+                ->assertOk()->assertJsonPath('data.available',false);
+            $this->withToken($token)->postJson('/api/v1/ads/decisions',[
                 'placement'=>'home.promo','request_id'=>(string)Str::uuid(),
-            ])->assertOk()->json('data');
-            $this->assertIsArray($decision);
-            $this->assertSame('home.promo',$decision['placement']);
+            ])->assertOk()->assertExactJson(['data'=>null]);
         }
         DB::table('sos_incidents')->where('id',$id)->update([
             'status'=>'resolved','closed_at'=>now(),'updated_at'=>now(),
@@ -1025,7 +1023,7 @@ final class OrbitM20AdvertisingTest extends TestCase
             ->assertOk()->assertJsonPath('data.available',true);
     }
 
-    public function test_active_gold_account_can_receive_ads(): void
+    public function test_verified_gold_account_is_ad_free(): void
     {
         [$owner,$device,$token]=$this->member();
         DB::table('billing_entitlements')->insert([
