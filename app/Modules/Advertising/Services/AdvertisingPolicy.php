@@ -66,10 +66,36 @@ final class AdvertisingPolicy
             && $this->policyApproved();
     }
 
-    /** All authenticated Orbit accounts can receive enabled placements. */
+    /** Free and Silver can receive ads; Gold and Family are ad-free. */
     public function viewerAllowed(string $user): bool
     {
-        return $this->available();
+        if (!$this->available()) return false;
+        if (!Schema::hasTable('sos_incidents') || !Schema::hasTable('sos_recipients')
+            || !Schema::hasTable('circle_members')) return false;
+
+        $active=DB::table('sos_incidents as incident')
+            ->where('incident.status','active')
+            ->where(function ($q) use ($user): void {
+                $q->where('incident.initiator_id',$user)
+                    ->orWhereExists(function ($recipient) use ($user): void {
+                        $recipient->selectRaw('1')->from('sos_recipients as responder')
+                            ->whereColumn('responder.incident_id','incident.id')
+                            ->where('responder.user_id',$user);
+                    })
+                    ->orWhereExists(function ($member) use ($user): void {
+                        $member->selectRaw('1')->from('circle_members as member')
+                            ->whereColumn('member.circle_id','incident.circle_id')
+                            ->where('member.user_id',$user)
+                            ->whereNull('member.removed_at');
+                    });
+            })->exists();
+        if ($active) return false;
+
+        if (app(\\App\\Modules\\Billing\\Services\\BillingPolicy::class)->enabled()) {
+            $entitlement=app(\\App\\Modules\\Billing\\Services\\BillingService::class)->entitlement($user);
+            if (($entitlement['capabilities']['ad_free']??false)===true) return false;
+        }
+        return true;
     }
 
     public function assertAvailable(): void
